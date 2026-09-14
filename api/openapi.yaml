@@ -530,6 +530,8 @@ components:
         # Behaviour
         - BEHAVIOUR_TOKEN_REPLAY
         - BEHAVIOUR_TOKEN_IP_MISMATCH
+        - BEHAVIOUR_TOKEN_UA_MISMATCH
+        - BEHAVIOUR_TOKEN_EXPIRED
         - BEHAVIOUR_FAST_SUBMIT
         - BEHAVIOUR_NO_INTERACTION
         # Allow-list

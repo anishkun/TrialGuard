@@ -24,7 +24,13 @@ New signup → collect signals → risk engine → 87% abuse probability → All
 | Document | Contents |
 |----------|----------|
 | [API contract](api/openapi.yaml) | OpenAPI 3.1 spec — the single source of truth for request/response shapes and reason codes |
+| [Quickstart](docs/quickstart.md) | The integration guide written *before* the product exists — the developer experience we're committing to |
 | [Risk Engine Rules v0](docs/07-risk-engine-rules.md) | Rule catalogue with weights, category caps, the linkage gate, 17 worked scenarios (future test fixtures), open questions, calibration plan |
+| [Client Token Spec](docs/08-client-token-spec.md) | Format, signing, verification order, replay/binding checks, threat model |
+| [Data Sources](docs/09-data-sources.md) | IP-intelligence vendor evaluation, disposable-email lists, RDAP domain age, refresh/degradation strategy |
+| [Dashboard Wireframes](docs/10-dashboard-wireframes.md) | Six MVP screens as text wireframes, with the rationale for every element |
+| [Pricing & Packaging](docs/11-pricing.md) | Tier proposal, gating that the code must support, design-partner terms |
+| [Naming & Availability](docs/12-naming.md) | npm/domain availability check, trademark to-dos, repo rename note |
 | [Legal & privacy drafts](docs/legal/README.md) | Data inventory, legitimate-interest assessment, customer-facing disclosure text, DPA outline, questions for counsel |
 | [Customer interview guide](docs/research/interview-guide.md) | Discovery script, scoring rubric, notes template |
 

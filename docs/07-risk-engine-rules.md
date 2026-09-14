@@ -27,7 +27,7 @@ score = apply_gate(score)
 
 > **If no LINKAGE rule and no "hard" rule fired, `score` is capped at 65.**
 
-"Hard" rules: `DEVICE_HEADLESS`, `BEHAVIOUR_TOKEN_REPLAY`, `BEHAVIOUR_TOKEN_IP_MISMATCH`.
+"Hard" rules: `DEVICE_HEADLESS`, `BEHAVIOUR_TOKEN_REPLAY`, `BEHAVIOUR_TOKEN_IP_MISMATCH`, `BEHAVIOUR_TOKEN_UA_MISMATCH`.
 
 Rationale: a disposable email on a VPN with a fresh browser is *suspicious* but it is also exactly what a privacy-conscious first-time user looks like. Static signals alone should be able to trigger `verify`, never `restrict`. Only evidence that this person (or this automation) has been here before — or is actively tampering — justifies `restrict`.
 
@@ -134,6 +134,8 @@ Points shown at multiplier 1.0 (prior signup is `trial_expired` or `confirmed_ab
 |------|--------|------------|-------|
 | `BEHAVIOUR_TOKEN_REPLAY` | +30 | `client_token` was already consumed by a previous evaluation | Hard rule. Someone is reusing a captured token |
 | `BEHAVIOUR_TOKEN_IP_MISMATCH` | +15 | IP at token issue ≠ IP at evaluate, beyond same-/24 (v4) or /48 (v6) tolerance | Hard rule. Mobile networks hop IPs, hence the tolerance |
+| `BEHAVIOUR_TOKEN_UA_MISMATCH` | +15 | User-agent at token issue ≠ user-agent at evaluate | Hard rule. Token was moved to a different client |
+| `BEHAVIOUR_TOKEN_EXPIRED` | 0 | Token older than 15 min | Informational only; evaluation proceeds as if the SDK were absent (`DEVICE_SDK_ABSENT` fires). See client-token spec §8.4 |
 | `BEHAVIOUR_FAST_SUBMIT` | +15 | Page load → submit < 3 000 ms | Humans take longer to fill a form. Skip if the customer's form is autofill-friendly and they set the threshold lower |
 | `BEHAVIOUR_NO_INTERACTION` | +10 | SDK observed no pointer/keyboard events before submit | |
 
