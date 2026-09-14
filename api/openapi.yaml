@@ -1,0 +1,758 @@
+openapi: 3.1.0
+info:
+  title: TrialGuard API
+  version: 1.0.0-draft
+  summary: Free-trial abuse risk scoring for SaaS signups.
+  description: |
+    TrialGuard scores new signups for the likelihood that they are a repeat
+    free-trial user and returns a recommended action (`allow`, `verify`,
+    `restrict`) together with human-readable reasons.
+
+    **Design principles**
+    - The score is a probability, never a verdict. The customer makes the final decision.
+    - Every score is fully explained by `reasons[]`. There are no hidden contributions.
+    - Linkage is strictly scoped to the calling tenant. Data is never shared across customers.
+    - Fail-open: if TrialGuard is unreachable, SDKs default to `allow`.
+
+    **Status:** draft contract. Field names and reason codes are stable once `1.0.0` ships;
+    until then this file is the single source of truth and changes must be reflected here first.
+
+servers:
+  - url: https://api.trialguard.dev/v1
+    description: Production
+  - url: https://api.sandbox.trialguard.dev/v1
+    description: Sandbox (test keys return deterministic scores for documented test inputs)
+
+security:
+  - ApiKeyAuth: []
+
+tags:
+  - name: Signups
+    description: Evaluate signups and record outcomes.
+  - name: Client tokens
+    description: Issued to the browser SDK; opaque to the customer.
+  - name: Settings
+    description: Per-tenant thresholds, shadow mode, allow-lists.
+  - name: Data management
+    description: Deletion and retention for privacy compliance.
+
+paths:
+  /signups/evaluate:
+    post:
+      tags: [Signups]
+      operationId: evaluateSignup
+      summary: Score a new signup
+      description: |
+        Call this from your **backend** at the moment a signup is submitted, before the
+        account is created (or immediately after, if you prefer to act asynchronously).
+
+        Send the raw signals you have. Missing optional fields are fine; TrialGuard scores
+        on whatever is available. Absence of `client_token` (i.e. the browser SDK did not
+        run) is itself a mild risk signal.
+
+        Latency target: p95 < 300 ms. Set a client timeout of ~1 s and fail open.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvaluateRequest'
+            examples:
+              typical:
+                summary: Typical call with SDK token
+                value:
+                  email: "alice+trial2@gmail.com"
+                  ip: "203.0.113.42"
+                  user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/128.0 Safari/537.36"
+                  client_token: "tgct_v1.eyJ...."
+                  external_user_id: "usr_8f3k2"
+                  metadata:
+                    plan: "pro-trial"
+                    signup_source: "landing-page-b"
+              serverOnly:
+                summary: Server-only integration (no SDK)
+                value:
+                  email: "bob@acme-corp.com"
+                  ip: "198.51.100.7"
+                  user_agent: "Mozilla/5.0 ..."
+      responses:
+        '200':
+          description: Signup evaluated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EvaluateResponse'
+              examples:
+                restrict:
+                  value:
+                    signup_id: "sg_01J7Q4M2X8"
+                    score: 92
+                    action: "restrict"
+                    shadow_mode: false
+                    thresholds: { verify: 50, restrict: 80 }
+                    reasons:
+                      - code: "LINK_EMAIL_NORMALIZED_EXPIRED_TRIAL"
+                        points: 50
+                        message: "Normalised email matches a prior trial that expired without converting"
+                        details: { linked_signup_id: "sg_01J5ABCD12", normalised_email_hash: "5f1a…" }
+                      - code: "LINK_DEVICE_ID_EXPIRED_TRIAL"
+                        points: 45
+                        message: "Persistent device identifier seen on a prior expired trial"
+                        details: { linked_signup_id: "sg_01J5ABCD12" }
+                      - code: "LINK_MULTI_CATEGORY"
+                        points: 15
+                        message: "Two or more independent identifier categories link to the same prior signup"
+                      - code: "EMAIL_PLUS_ALIAS"
+                        points: 10
+                        message: "Email uses plus-addressing"
+                      - code: "EMAIL_FREE_PROVIDER"
+                        points: 5
+                        message: "Email is on a free consumer provider"
+                    linked_signups:
+                      - signup_id: "sg_01J5ABCD12"
+                        created_at: "2026-07-02T09:14:31Z"
+                        status: "trial_expired"
+                        matched_on: ["email_normalized", "device_id"]
+                    signals:
+                      email: { normalized_hash: "5f1a…", domain_class: "free", disposable: false, plus_alias: true, mx_valid: true }
+                      network: { ip_class: "residential", asn: 7922, asn_class: "isp", country: "US" }
+                      device: { sdk_present: true, device_id_hash: "b71c…", fingerprint_hash: "e09d…", headless: false }
+                      behaviour: { time_to_submit_ms: 18400, token_age_ms: 2100 }
+                    ruleset_version: "2026-09-14.1"
+                    evaluated_at: "2026-09-14T10:22:05Z"
+                allow:
+                  value:
+                    signup_id: "sg_01J7Q4N9P1"
+                    score: 0
+                    action: "allow"
+                    shadow_mode: false
+                    thresholds: { verify: 50, restrict: 80 }
+                    reasons:
+                      - code: "EMAIL_CORPORATE"
+                        points: -10
+                        message: "Email is on a corporate domain with valid MX"
+                    linked_signups: []
+                    signals:
+                      email: { normalized_hash: "a2c4…", domain_class: "corporate", disposable: false, plus_alias: false, mx_valid: true }
+                      network: { ip_class: "residential", asn: 3320, asn_class: "isp", country: "DE" }
+                      device: { sdk_present: false }
+                      behaviour: {}
+                    ruleset_version: "2026-09-14.1"
+                    evaluated_at: "2026-09-14T10:22:05Z"
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /signups/{signup_id}:
+    parameters:
+      - $ref: '#/components/parameters/SignupId'
+    get:
+      tags: [Signups]
+      operationId: getSignup
+      summary: Retrieve a previously evaluated signup
+      responses:
+        '200':
+          description: The signup with its evaluation and any feedback.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignupRecord'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      tags: [Data management]
+      operationId: deleteSignup
+      summary: Delete a signup and all associated signals
+      description: |
+        Permanently removes the signup record, raw signals, hashes, and feedback.
+        Use this to honour a data-subject deletion request. The signup will no longer
+        be available for linkage. Irreversible.
+      responses:
+        '204':
+          description: Deleted.
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /signups/{signup_id}/feedback:
+    parameters:
+      - $ref: '#/components/parameters/SignupId'
+    post:
+      tags: [Signups]
+      operationId: submitFeedback
+      summary: Report the real outcome of a signup
+      description: |
+        Feedback closes the loop. It is used to (a) report precision/recall in your dashboard,
+        (b) tune rule weights, and (c) change how links to this signup are scored in future:
+
+        | Outcome | Effect on future linkage |
+        |---------|--------------------------|
+        | `confirmed_abuse` | Links to this signup are weighted as expired-trial links (full weight) |
+        | `confirmed_legit` | Links to this signup contribute **0** points |
+        | `converted_to_paid` | Links to this signup apply a mitigating `LINK_TO_PAYING_ACCOUNT` |
+        | `trial_expired` | Marks the trial as expired without conversion (the default assumption after the configured trial length) |
+        | `trial_active` | Resets to active (e.g. trial extended) |
+
+        Multiple feedback events may be sent; the latest wins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackRequest'
+      responses:
+        '200':
+          description: Feedback recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignupRecord'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /signups/delete-by-email:
+    post:
+      tags: [Data management]
+      operationId: deleteSignupsByEmail
+      summary: Delete every signup associated with an email address
+      description: |
+        Bulk deletion for data-subject requests when you do not have the signup IDs.
+        Matches on the normalised email hash. Irreversible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Deletion completed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted_count:
+                    type: integer
+                  deleted_signup_ids:
+                    type: array
+                    items: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /client-tokens:
+    post:
+      tags: [Client tokens]
+      operationId: issueClientToken
+      summary: Issue a signed client token (called by the browser SDK)
+      description: |
+        **Internal to the SDK.** Documented for transparency and for customers who build
+        their own client. Authenticated with the **publishable** key (`tg_pk_…`), which is
+        safe to expose in the browser and can only call this endpoint.
+
+        The SDK posts collected device signals; TrialGuard returns an opaque, signed,
+        short-lived token that the customer's frontend forwards to their backend, which
+        includes it in `evaluateSignup`. The token is bound to the issuing IP and
+        user-agent; a mismatch at evaluation time is a risk signal.
+      security:
+        - PublishableKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientSignals'
+      responses:
+        '200':
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_token, expires_at]
+                properties:
+                  client_token:
+                    type: string
+                    description: Opaque signed token. Forward to your backend as-is.
+                    examples: ["tgct_v1.eyJ...."]
+                  expires_at:
+                    type: string
+                    format: date-time
+                    description: Tokens are valid for 15 minutes.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      summary: Get tenant settings
+      responses:
+        '200':
+          description: Current settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [Settings]
+      operationId: updateSettings
+      summary: Update tenant settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsUpdate'
+      responses:
+        '200':
+          description: Updated settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Secret API key, server-side only. Prefixes: `tg_sk_live_…` (production) and
+        `tg_sk_test_…` (sandbox). Never ship a secret key to a browser or mobile app.
+    PublishableKeyAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Publishable key `tg_pk_live_…` / `tg_pk_test_…`. Safe for browsers. Can only call
+        `POST /client-tokens`.
+
+  parameters:
+    SignupId:
+      name: signup_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^sg_[0-9A-Z]{10,}$'
+      example: sg_01J7Q4M2X8
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Any unique string (UUID recommended). Repeating a request with the same key within
+        24 hours returns the original response without creating a new signup record.
+      schema:
+        type: string
+        maxLength: 255
+
+  schemas:
+    EvaluateRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          description: Raw email as entered. TrialGuard normalises it.
+        ip:
+          type: string
+          description: |
+            Client IP address (IPv4 or IPv6). Take it from the connection or the trusted
+            `X-Forwarded-For` hop — not from user input. Strongly recommended.
+        user_agent:
+          type: string
+          maxLength: 1024
+        client_token:
+          type: string
+          description: Opaque token from the browser SDK. Omit if the SDK did not run.
+        external_user_id:
+          type: string
+          maxLength: 255
+          description: Your own user/account ID, for cross-referencing in the dashboard and feedback.
+        phone:
+          type: string
+          description: |
+            E.164 phone number, if collected. Stored only as a salted hash and used for linkage.
+        payment_fingerprint:
+          type: string
+          maxLength: 255
+          description: |
+            Opaque payment-method fingerprint from your PSP (e.g. Stripe `card.fingerprint`),
+            if a card was collected. Used only for linkage. Never send PAN data.
+        trial_length_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          description: |
+            Length of the trial this signup starts. Used to infer `trial_expired` status
+            if no feedback is sent. Defaults to the tenant setting.
+        dry_run:
+          type: boolean
+          default: false
+          description: Score without persisting the signup or affecting future linkage.
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+          maxProperties: 20
+          description: Free-form key/values shown in the dashboard. Not used for scoring.
+
+    EvaluateResponse:
+      type: object
+      required: [signup_id, score, action, shadow_mode, thresholds, reasons, linked_signups, signals, ruleset_version, evaluated_at]
+      properties:
+        signup_id:
+          type: string
+          description: Use this for feedback and deletion. `null` when `dry_run` is true.
+        score:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Estimated probability (as a percentage) that this signup is repeat-trial abuse.
+        action:
+          $ref: '#/components/schemas/Action'
+        shadow_mode:
+          type: boolean
+          description: |
+            When `true`, `action` is always `allow` regardless of score, and `recommended_action`
+            carries what the action would have been.
+        recommended_action:
+          $ref: '#/components/schemas/Action'
+        thresholds:
+          $ref: '#/components/schemas/Thresholds'
+        reasons:
+          type: array
+          description: Every rule that fired, including mitigating (negative) ones. Ordered by absolute points, descending.
+          items:
+            $ref: '#/components/schemas/Reason'
+        linked_signups:
+          type: array
+          items:
+            $ref: '#/components/schemas/LinkedSignup'
+        signals:
+          $ref: '#/components/schemas/Signals'
+        ruleset_version:
+          type: string
+          description: Version of the rule-set used. Scores are reproducible for a given version.
+        evaluated_at:
+          type: string
+          format: date-time
+
+    Action:
+      type: string
+      enum: [allow, verify, restrict]
+      description: |
+        - `allow` — proceed normally.
+        - `verify` — proceed after additional friction (email/phone verification, card on file, manual review).
+        - `restrict` — do not grant trial access without manual review.
+
+    Thresholds:
+      type: object
+      required: [verify, restrict]
+      properties:
+        verify:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+        restrict:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 80
+
+    Reason:
+      type: object
+      required: [code, points, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ReasonCode'
+        points:
+          type: integer
+          description: Contribution to the raw score. Negative for mitigating rules.
+        message:
+          type: string
+          description: Human-readable explanation, safe to show in your admin tools.
+        details:
+          type: object
+          additionalProperties: true
+          description: Rule-specific context (e.g. linked signup ID, ASN number). Never contains raw PII.
+
+    ReasonCode:
+      type: string
+      description: |
+        Stable machine codes. See `docs/07-risk-engine-rules.md` for weights and rationale.
+        New codes may be added in minor versions; existing codes are never renamed.
+      enum:
+        # Email
+        - EMAIL_DISPOSABLE
+        - EMAIL_NO_MX
+        - EMAIL_DOMAIN_NEW
+        - EMAIL_PATTERN_SEQUENTIAL
+        - EMAIL_PLUS_ALIAS
+        - EMAIL_FREE_PROVIDER
+        - EMAIL_CORPORATE
+        # Network
+        - IP_TOR
+        - IP_DATACENTER
+        - IP_VPN_PROXY
+        - IP_GEO_TZ_MISMATCH
+        - IP_ASN_SHARED
+        # Device
+        - DEVICE_HEADLESS
+        - DEVICE_UA_PLATFORM_MISMATCH
+        - DEVICE_SDK_ABSENT
+        - DEVICE_STORAGE_BLOCKED
+        # Linkage
+        - LINK_EMAIL_NORMALIZED_EXPIRED_TRIAL
+        - LINK_PAYMENT_FINGERPRINT_EXPIRED_TRIAL
+        - LINK_DEVICE_ID_EXPIRED_TRIAL
+        - LINK_PHONE_EXPIRED_TRIAL
+        - LINK_FINGERPRINT_EXPIRED_TRIAL
+        - LINK_DEVICE_BOTH
+        - LINK_IP_UA_EXPIRED_TRIAL
+        - LINK_MULTI_CATEGORY
+        - LINK_COUNT_3PLUS
+        - LINK_TO_PAYING_ACCOUNT
+        # Behaviour
+        - BEHAVIOUR_TOKEN_REPLAY
+        - BEHAVIOUR_TOKEN_IP_MISMATCH
+        - BEHAVIOUR_FAST_SUBMIT
+        - BEHAVIOUR_NO_INTERACTION
+        # Allow-list
+        - ALLOWLIST_EMAIL_DOMAIN
+        - ALLOWLIST_IP_RANGE
+
+    LinkedSignup:
+      type: object
+      required: [signup_id, created_at, status, matched_on]
+      properties:
+        signup_id:
+          type: string
+        external_user_id:
+          type: string
+          description: Your user ID for the linked signup, if you supplied one.
+        created_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [trial_active, trial_expired, converted_to_paid, confirmed_abuse, confirmed_legit]
+        matched_on:
+          type: array
+          items:
+            type: string
+            enum: [email_normalized, device_id, fingerprint, ip_ua, phone, payment_fingerprint]
+
+    Signals:
+      type: object
+      description: Derived, non-PII view of what TrialGuard observed. Raw values are never returned.
+      properties:
+        email:
+          type: object
+          properties:
+            normalized_hash: { type: string }
+            domain_class: { type: string, enum: [corporate, free, disposable, unknown] }
+            disposable: { type: boolean }
+            plus_alias: { type: boolean }
+            mx_valid: { type: boolean }
+            domain_age_days: { type: integer, nullable: true }
+        network:
+          type: object
+          properties:
+            ip_class: { type: string, enum: [residential, mobile, datacenter, vpn, proxy, tor, unknown] }
+            asn: { type: integer, nullable: true }
+            asn_class: { type: string, enum: [isp, mobile_carrier, education, hosting, business, unknown] }
+            country: { type: string, description: ISO 3166-1 alpha-2, nullable: true }
+        device:
+          type: object
+          properties:
+            sdk_present: { type: boolean }
+            device_id_hash: { type: string }
+            fingerprint_hash: { type: string }
+            headless: { type: boolean }
+            storage_blocked: { type: boolean }
+            timezone: { type: string }
+        behaviour:
+          type: object
+          properties:
+            time_to_submit_ms: { type: integer }
+            token_age_ms: { type: integer }
+            token_ip_match: { type: boolean }
+
+    ClientSignals:
+      type: object
+      description: Collected by the browser SDK. Individual components are hashed server-side and discarded.
+      required: [sdk_version, device_id, fingerprint_components]
+      properties:
+        sdk_version: { type: string }
+        device_id:
+          type: string
+          description: Random UUID persisted in localStorage + first-party cookie. Generated on first load.
+        fingerprint_components:
+          type: object
+          additionalProperties: true
+          description: Canvas, WebGL, fonts, screen, timezone, language, platform, hardware concurrency, etc.
+        automation_markers:
+          type: object
+          properties:
+            webdriver: { type: boolean }
+            plugins_length: { type: integer }
+            languages_length: { type: integer }
+            ua_platform_mismatch: { type: boolean }
+        page_loaded_at:
+          type: string
+          format: date-time
+        storage_available:
+          type: boolean
+
+    FeedbackRequest:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [confirmed_abuse, confirmed_legit, converted_to_paid, trial_expired, trial_active]
+        note:
+          type: string
+          maxLength: 1000
+          description: Optional free text shown in the dashboard.
+        source:
+          type: string
+          enum: [api, dashboard, automated]
+          default: api
+
+    SignupRecord:
+      allOf:
+        - $ref: '#/components/schemas/EvaluateResponse'
+        - type: object
+          properties:
+            external_user_id: { type: string }
+            status:
+              type: string
+              enum: [trial_active, trial_expired, converted_to_paid, confirmed_abuse, confirmed_legit]
+            feedback_history:
+              type: array
+              items:
+                type: object
+                properties:
+                  outcome: { type: string }
+                  note: { type: string }
+                  source: { type: string }
+                  recorded_at: { type: string, format: date-time }
+            metadata:
+              type: object
+              additionalProperties: { type: string }
+
+    Settings:
+      type: object
+      properties:
+        shadow_mode:
+          type: boolean
+          default: true
+          description: New tenants start in shadow mode.
+        thresholds:
+          $ref: '#/components/schemas/Thresholds'
+        default_trial_length_days:
+          type: integer
+          default: 14
+        retention_days:
+          type: integer
+          minimum: 7
+          maximum: 365
+          default: 90
+          description: Raw email and IP are deleted after this many days; hashes are kept for linkage.
+        allowlist_email_domains:
+          type: array
+          items: { type: string }
+        allowlist_ip_ranges:
+          type: array
+          items: { type: string, description: CIDR notation }
+
+    SettingsUpdate:
+      type: object
+      description: Any subset of `Settings` fields.
+      properties:
+        shadow_mode: { type: boolean }
+        thresholds: { $ref: '#/components/schemas/Thresholds' }
+        default_trial_length_days: { type: integer }
+        retention_days: { type: integer }
+        allowlist_email_domains: { type: array, items: { type: string } }
+        allowlist_ip_ranges: { type: array, items: { type: string } }
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - invalid_request
+                - invalid_email
+                - invalid_ip
+                - invalid_client_token
+                - unauthorized
+                - key_scope_insufficient
+                - not_found
+                - idempotency_conflict
+                - rate_limited
+                - internal_error
+            message: { type: string }
+            param:
+              type: string
+              description: The request field the error relates to, if any.
+            request_id: { type: string }
+
+  responses:
+    BadRequest:
+      description: Malformed request.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: invalid_email, message: "email is not a valid address", param: email, request_id: "req_7Hd…" }
+    Unauthorized:
+      description: Missing, invalid, or wrong-scope API key.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: No such signup in this tenant.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    IdempotencyConflict:
+      description: Same Idempotency-Key reused with a different request body.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Per-key rate limit exceeded. Retry after the `Retry-After` header.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: Unexpected error. Fail open on the client.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

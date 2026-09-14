@@ -8,6 +8,8 @@ New signup → collect signals → risk engine → 87% abuse probability → All
 
 ## Documents
 
+### Product definition
+
 | # | Document | Contents |
 |---|----------|----------|
 | 1 | [Problem](docs/01-problem.md) | What the problem is, who has it, why it matters |
@@ -16,6 +18,15 @@ New signup → collect signals → risk engine → 87% abuse probability → All
 | 4 | [Requirements](docs/04-requirements.md) | Functional and non-functional requirements |
 | 5 | [Feasibility Analysis](docs/05-feasibility.md) | Technical, business, and operational feasibility |
 | 6 | [Risk Analysis](docs/06-risks.md) | Technical, business, and privacy/legal risks with mitigations |
+
+### Pre-build work (stack-agnostic)
+
+| Document | Contents |
+|----------|----------|
+| [API contract](api/openapi.yaml) | OpenAPI 3.1 spec — the single source of truth for request/response shapes and reason codes |
+| [Risk Engine Rules v0](docs/07-risk-engine-rules.md) | Rule catalogue with weights, category caps, the linkage gate, 17 worked scenarios (future test fixtures), open questions, calibration plan |
+| [Legal & privacy drafts](docs/legal/README.md) | Data inventory, legitimate-interest assessment, customer-facing disclosure text, DPA outline, questions for counsel |
+| [Customer interview guide](docs/research/interview-guide.md) | Discovery script, scoring rubric, notes template |
 
 ## Key principle
 
