@@ -31,6 +31,7 @@ New signup → collect signals → risk engine → 87% abuse probability → All
 | [Dashboard Wireframes](docs/10-dashboard-wireframes.md) | Six MVP screens as text wireframes, with the rationale for every element |
 | [Pricing & Packaging](docs/11-pricing.md) | Tier proposal, gating that the code must support, design-partner terms |
 | [Naming & Availability](docs/12-naming.md) | npm/domain availability check, trademark to-dos, repo rename note |
+| [Competitors & Technologies](docs/13-competitors-and-technologies.md) | Web-verified (Sept 2026): how SEON, IPQualityScore, Fingerprint, Castle, Sift, and four niche trial-abuse startups (Trueguard, ShieldLabs, Rupt, Verisoul) work step by step, with published pricing; every technique rated easy / moderate / hard / out of reach; implications for positioning, pricing, and naming; plain-language glossary |
 | [Legal & privacy drafts](docs/legal/README.md) | Data inventory, legitimate-interest assessment, customer-facing disclosure text, DPA outline, questions for counsel |
 | [Customer interview guide](docs/research/interview-guide.md) | Discovery script, scoring rubric, notes template |
 

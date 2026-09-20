@@ -35,6 +35,7 @@ Recommendation: register **`trialguard.dev`** as primary (developer-facing produ
 - Search USPTO TESS and EUIPO for "TrialGuard" / "Trial Guard" in class 9/42 (software / SaaS).
 - Investigate `gettrialguard.com` — if it's a live product in the same space, the name is a non-starter.
 - Search Product Hunt, Crunchbase, LinkedIn for existing companies using the name.
+- **Found 2026-09-20 (see `13-competitors-and-technologies.md` §13.8.1):** **Trueguard** (`trueguard.io`) is a live, self-serve product whose headline use case is "free-tier abuse prevention" — same category, same buyer, same price point ($49.99 / 10,000 events), and one syllable away from "TrialGuard". Even if no trademark conflict exists, the phonetic and category overlap is a marketing problem (search confusion, "did you mean Trueguard?"). Weigh this before committing to the name; the alternatives below are now more relevant.
 
 ### Alternatives if TrialGuard is blocked
 
