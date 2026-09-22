@@ -94,8 +94,11 @@ app.post('/api/signup', async (req, res) => {
     ip: req.ip,                       // make sure this is the real client IP behind your proxy
     userAgent: req.get('user-agent'),
     clientToken: tg_token,            // may be null — that's fine
+    deviceIdCookie: req.cookies.tg_did, // undefined on first visit — that's fine too
     externalUserId: null,             // set this after you create the user, via feedback
   });
+
+  tg.setDeviceCookie(res, result.deviceId); // one line — see "Why the cookie?" below
 
   // result.action is 'allow' | 'verify' | 'restrict'
   // result.score is 0–100
@@ -132,14 +135,31 @@ def signup():
         ip=request.remote_addr,
         user_agent=request.headers.get("User-Agent"),
         client_token=body.get("tg_token"),
+        device_id_cookie=request.cookies.get("tg_did"),
     )
 
     if result.action == "allow":
-        return create_user_and_start_trial(body, tg_signup_id=result.signup_id)
-    if result.action == "verify":
-        return create_user_pending_verification(body, tg_signup_id=result.signup_id)
-    return {"error": "Please contact support to start your trial."}, 403
+        resp = create_user_and_start_trial(body, tg_signup_id=result.signup_id)
+    elif result.action == "verify":
+        resp = create_user_pending_verification(body, tg_signup_id=result.signup_id)
+    else:
+        resp = make_response({"error": "Please contact support to start your trial."}, 403)
+
+    tg.set_device_cookie(resp, result.device_id)  # one line — see "Why the cookie?" below
+    return resp
 ```
+
+### Why the cookie?
+
+`evaluate` returns a `device_id`. The helper sets it as a first-party cookie on **your** domain:
+
+```
+Set-Cookie: tg_did=<device_id>; Max-Age=34560000; Path=/; Secure; HttpOnly; SameSite=Lax
+```
+
+Safari (and every browser on iOS) deletes anything a script writes — localStorage, JS cookies — after **7 days** without a visit, which is shorter than a trial. A cookie set by your server is exempt and lasts 400 days. Skip this line and the SDK's device identifier still works on Chrome and Firefox, but on Safari a trial cycler comes back looking like a brand-new device. It has to be set from your own origin (not a subdomain CNAMEd to a third party) or Safari applies the 7-day cap anyway.
+
+If you don't use the helper, set the cookie yourself with exactly those attributes and pass its value back as `device_id_cookie` on later calls.
 
 ### cURL (any language)
 
@@ -151,7 +171,8 @@ curl -X POST https://api.trialguard.dev/v1/signups/evaluate \
     "email": "alice+trial2@gmail.com",
     "ip": "203.0.113.42",
     "user_agent": "Mozilla/5.0 …",
-    "client_token": "tgct_v1.…"
+    "client_token": "tgct_v1.…",
+    "device_id_cookie": "3f9c2a1e-7b4d-4e8a-9c1f-2d5e6a7b8c9d"
   }'
 ```
 
@@ -166,13 +187,15 @@ curl -X POST https://api.trialguard.dev/v1/signups/evaluate \
     { "code": "LINK_EMAIL_NORMALIZED_EXPIRED_TRIAL", "points": 50, "message": "Normalised email matches a prior trial that expired without converting" },
     { "code": "LINK_DEVICE_ID_EXPIRED_TRIAL", "points": 45, "message": "Persistent device identifier seen on a prior expired trial" },
     { "code": "LINK_MULTI_CATEGORY", "points": 15, "message": "Two or more independent identifier categories link to the same prior signup" },
+    { "code": "LINK_IDENTITY_GRADE", "points": 15, "message": "An identity-grade identifier links to a prior expired trial" },
     { "code": "EMAIL_PLUS_ALIAS", "points": 10, "message": "Email uses plus-addressing" },
     { "code": "EMAIL_FREE_PROVIDER", "points": 5, "message": "Email is on a free consumer provider" }
   ],
   "linked_signups": [
     { "signup_id": "sg_01J5ABCD12", "created_at": "2026-07-02T09:14:31Z", "status": "trial_expired", "matched_on": ["email_normalized", "device_id"] }
   ],
-  "ruleset_version": "2026-09-14.1"
+  "device_id": "3f9c2a1e-7b4d-4e8a-9c1f-2d5e6a7b8c9d",
+  "ruleset_version": "2026-09-22.1"
 }
 ```
 
@@ -195,6 +218,9 @@ await tg.signups.feedback(user.tgSignupId, { outcome: 'confirmed_abuse' });
 
 // when you confirm a false positive:
 await tg.signups.feedback(user.tgSignupId, { outcome: 'confirmed_legit' });
+
+// optional, but the best way to tune the `verify` band on your own data:
+await tg.signups.feedback(user.tgSignupId, { outcome: 'verification_passed' }); // or 'verification_failed'
 ```
 
 Trials are assumed expired after your configured trial length (default 14 days) unless you send `converted_to_paid` or `trial_active`.

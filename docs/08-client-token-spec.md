@@ -32,16 +32,23 @@ Browser (SDK)                     TrialGuard                        Customer bac
      │                                 │                                   │
      │                                 │◄──── 5. POST /signups/evaluate ───│
      │                                 │      Authorization: tg_sk_…       │
-     │                                 │      {email, ip, ua, client_token}│
+     │                                 │      {email, ip, ua, client_token,│
+     │                                 │       device_id_cookie?}          │
      │                                 │                                   │
      │                                 │ 6. verify signature, lookup tid,  │
      │                                 │    check not consumed, not expired│
      │                                 │    compare ip/ua, mark consumed   │
      │                                 │                                   │
-     │                                 │──── {score, action, reasons} ────►│
+     │                                 │── {score, action, reasons,        │
+     │                                 │    device_id} ───────────────────►│
+     │                                 │                                   │
+     │◄── 7. signup response with Set-Cookie: tg_did=<device_id> ──────────│
+     │       (HttpOnly, 400 days, customer's own domain — see §8.9)        │
 ```
 
 The SDK obtains the token **at page load**, not at submit, so that form-submit latency is unaffected and so that `page_loaded_at → submit` timing can be measured server-side (issue time vs. evaluate time) without trusting the client's clock.
+
+Step 7 is the customer's one line of extra integration: setting the returned `device_id` as a first-party `HttpOnly` cookie so it survives Safari's 7-day cap on script-written storage (§8.9).
 
 ## 8.3 Token format
 
@@ -96,9 +103,9 @@ In order; the first failure determines the outcome.
 | `ten` matches the calling tenant | `400 invalid_client_token` |
 | `exp` not passed | Treated as **absent** token: `DEVICE_SDK_ABSENT` fires, plus reason `BEHAVIOUR_TOKEN_EXPIRED` (0 points, informational). Evaluation proceeds |
 | `tid` exists in pending store | `400 invalid_client_token` (should not happen for a validly signed token; indicates store loss — alert) |
-| `tid` not already consumed | Reason `BEHAVIOUR_TOKEN_REPLAY` (+30, proposed +50). Evaluation **proceeds** using the stored signals, so the score reflects both the replay and whatever else is known |
+| `tid` not already consumed | Reason `BEHAVIOUR_TOKEN_REPLAY` (+50). Evaluation **proceeds** using the stored signals, so the score reflects both the replay and whatever else is known |
 | `iph` matches evaluate-time IP (v4: same /24; v6: same /48) | Reason `BEHAVIOUR_TOKEN_IP_MISMATCH` (+15). Proceeds |
-| `uah` matches evaluate-time UA | Reason `BEHAVIOUR_TOKEN_UA_MISMATCH` (+15, new code — add to spec). Proceeds |
+| `uah` matches evaluate-time UA | Reason `BEHAVIOUR_TOKEN_UA_MISMATCH` (+15). Proceeds |
 
 Then: mark `tid` consumed (atomically — `UPDATE … WHERE consumed_at IS NULL` or Redis `SET NX`), load the stored signals, compute `time_to_submit_ms = evaluated_at − iat`, and evaluate.
 
@@ -150,3 +157,48 @@ Before `init()`, the SDK collects nothing and requests no token. If the user nev
 | Tamper with `page_loaded_at` to look human | Ignored for timing; server uses `iat` |
 | Tenant A's token evaluated with tenant B's key | `ten` claim mismatch → rejected |
 | Stolen per-tenant signing secret | Rotate via dashboard; outstanding tokens (≤ 15 min) become invalid — acceptable |
+| Clear site data to reset the device id | The server-set `tg_did` cookie (§8.9) is HttpOnly and is not cleared by Safari's 7-day script-storage cap; a full "clear cookies" still removes it, at which point only the fingerprint remains. `DEVICE_ID_CONFLICT` fires when one identifier survived and the other was reset |
+
+## 8.9 Device ID persistence — dual write
+
+### The problem
+
+The SDK's device id lives in localStorage and a JS-set cookie. **Safari (and every iOS browser, all of which use WebKit) caps cookies written by `document.cookie` and all script-writable storage — localStorage, IndexedDB, sessionStorage, service-worker caches — at seven days of Safari use without visiting the site.** Trials last 7–30 days, and a trial cycler by definition does not come back until the trial has expired. On Safari the SDK-only device id is therefore gone in exactly the window `LINK_DEVICE_ID_EXPIRED_TRIAL` needs. Firefox partitions storage by site but does not expire it; Chrome has no cap.
+
+Cookies set by the **server via `Set-Cookie` on a first-party response are exempt** and keep their full lifetime. (Exception since Safari 16.4: server-set cookies are also capped at 7 days when the setting host is a CNAME to a third party — which is why the cookie must be set from the customer's own origin, never from a TrialGuard-hosted subdomain.)
+
+Sources: §14.7 of the signal analysis.
+
+### The contract
+
+1. **Issue.** The SDK generates or reads `device_id` (random UUID v4) from localStorage / JS cookie `tg_did_js` and sends it in `POST /client-tokens` as today.
+2. **Return.** `POST /signups/evaluate` returns `device_id` in the response — the canonical value TrialGuard has associated with this signup. It is the SDK's value if one arrived in the token, else the `device_id_cookie` value if the customer sent one, else a freshly generated UUID (so server-only integrations get a device id too, from the second visit onward).
+3. **Set.** The customer's backend sets it as a cookie on its own signup response. The server SDKs provide a one-liner:
+
+   ```
+   Set-Cookie: tg_did=<uuid>; Max-Age=34560000; Path=/; Secure; HttpOnly; SameSite=Lax
+   ```
+
+   `Max-Age` 34 560 000 s = 400 days, the maximum Chrome honours. `HttpOnly` so page scripts (including our own SDK) cannot read it — the SDK does not need it; the backend does. `SameSite=Lax` so it is sent on top-level navigations to the signup page.
+4. **Send back.** On a later signup from the same browser, the customer's backend reads `tg_did` from the request cookies and passes it as `device_id_cookie` on `evaluate`. The server SDK helpers read it from the framework's request object automatically when given one.
+5. **Resolve.** TrialGuard compares the SDK value (from the token) and the cookie value:
+
+   | SDK id | Cookie id | Linkage uses | Reason |
+   |---|---|---|---|
+   | present | absent | SDK id | — (first visit, or cookie never set: customer skipped step 3 — surfaced on the dashboard as an integration warning after N evaluations) |
+   | absent | present | cookie id | — (SDK absent or storage cleared; `DEVICE_SDK_ABSENT` / `DEVICE_STORAGE_BLOCKED` may fire independently) |
+   | present | present, equal | either | — |
+   | present | present, different | **cookie id** | `DEVICE_ID_CONFLICT` +10. The cookie survived a site-data clear the SDK id did not (or vice versa). Also link on the SDK id as a secondary identifier so a partial reset never *loses* a link |
+   | absent | absent | none | new UUID returned for the customer to set |
+
+6. **Hashing and retention** are identical to the SDK device id: salted hash stored, raw UUID never stored server-side (the raw value exists only in the response and in the customer's cookie).
+
+### Why the customer sets the cookie and not TrialGuard
+
+TrialGuard's token endpoint is on `api.trialguard.dev`, a third-party origin from the user's point of view; a cookie it sets is a third-party cookie — blocked by Safari and Firefox outright and by Chrome for a growing share of users. A cookie set by the customer's own backend on the customer's own domain is a first-party cookie with no such restrictions. The one line of integration cost buys the difference between a device id that lasts a week on iOS and one that lasts a year.
+
+### What it does not solve
+
+- A full "clear all cookies and site data" removes it. Only the fingerprint (≈ 40–60% recall on its own) survives that.
+- Incognito/private windows discard it at window close. `DEVICE_STORAGE_BLOCKED` may fire; the linkage gate keeps such signups at `verify` unless something else links them.
+- A different browser on the same machine never had it. This is by design (§13: fingerprints do not survive a browser switch either).

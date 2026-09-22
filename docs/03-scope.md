@@ -24,8 +24,9 @@ Everything in the MVP serves that question. Everything else is deferred.
 |----------|---------|
 | **Email** | Disposable / temporary domain, plus-addressing and dot-trick normalisation (Gmail), free vs. corporate domain, domain age (via DNS/WHOIS lookup), MX validity, common alias patterns |
 | **Network** | IP address, IP reputation (datacenter / VPN / proxy / Tor), ASN, geo (country-level), IP seen on prior trials |
-| **Device / browser** | Client-side fingerprint from the SDK (canvas, WebGL, fonts, screen, timezone, language, user-agent), persistent first-party identifier (localStorage + cookie), fingerprint seen on prior trials |
-| **Cross-signup linkage** | Any exact match on: normalised email, device identifier, fingerprint hash, IP + user-agent combination, (optional) phone hash, (optional) payment-method fingerprint supplied by the customer |
+| **Device / browser** | Client-side fingerprint from the SDK (canvas, WebGL, audio context, fonts, screen, timezone, language, user-agent), persistent first-party identifier **dual-written**: SDK localStorage + JS cookie *and* a server-set `HttpOnly` cookie on the customer's domain (Safari caps JS-written storage at 7 days — see §14.3.4), fingerprint seen on prior trials |
+| **Cross-signup linkage** | Any exact match on: normalised email, device identifier, fingerprint hash, IP + user-agent combination, (optional) phone hash, (optional) recovery-email hash, (optional) payment-method fingerprint supplied by the customer |
+| **Velocity** | Signups per device / IP / IP subnet / email domain in 1 h and 24 h windows — counters over identifiers already stored; catches account farming that linkage-to-expired-trial misses (§14.3.10) |
 | **Behavioural (light)** | Time from page load to submit, whether the SDK was present at all, whether headless/automation markers were detected |
 
 ### Risk engine
@@ -67,7 +68,9 @@ Everything in the MVP serves that question. Everything else is deferred.
 | **Bot / CAPTCHA protection** | Separate problem; can integrate later |
 | **Login-time or in-session monitoring** | MVP scores at signup only |
 | **Referral, coupon, or free-credit abuse** | Future scope — same engine, different events |
-| **Account farming / bulk detection at scale** | Partially caught by linkage; dedicated velocity rules deferred |
+| **Face / biometric verification** | Biometric identifiers are GDPR Art. 9 special-category data and require explicit consent (and, in Illinois, written BIPA consent with statutory damages). Never collected, in any version. Customers may wire a biometric vendor behind our `verify` action themselves (§14.3.8) |
+| **WebAuthn / passkeys as a signal** | Credential IDs are unique per credential and the spec prevents a relying party from detecting existing credentials — zero linkage power by design (§14.3.14). Customers may offer a passkey as a `verify` step; TrialGuard has nothing to build |
+| **Phone line-type / VoIP detection** | Needs the raw number (not a hash) and a per-lookup vendor; v1.1 after the second legal pass (§14.3.2) |
 | **Mobile SDKs (iOS / Android)** | Web-first; most PLG trials start on web |
 | **Enterprise features:** SSO, audit logs, SLA, on-prem, regional data residency | Not needed for design partners |
 | **Automatic enforcement inside the customer's product** | TrialGuard returns a recommendation; the customer's code acts on it |
@@ -76,21 +79,25 @@ Everything in the MVP serves that question. Everything else is deferred.
 
 Ordered roughly by expected priority after MVP:
 
-1. **Adaptive / learned scoring** — train on feedback data; per-customer calibration.
-2. **Velocity and account-farming rules** — N signups from one fingerprint/IP/ASN in a time window.
-3. **Behavioural pattern detection** — trial-usage patterns that look like extraction (e.g. burn all credits in 1 hour, then abandon).
-4. **Additional events** — referral claim, coupon redemption, credit grant, plan downgrade — scored with the same engine.
-5. **Opt-in cross-customer identity graph** — with explicit legal basis, hashing, and consent framework.
-6. **Mobile SDKs.**
-7. **Enterprise tier** — SSO, audit logs, data residency, SLA.
-8. **Broader "SaaS growth-abuse prevention platform"** positioning.
+1. **v1.1 signal additions** (§14.5) — phone line-type (non-fixed VoIP), card BIN prepaid/virtual, TLS/HTTP fingerprint, `verification_failed` feedback outcome.
+2. **Adaptive / learned scoring** — train on feedback data; per-customer calibration; learned fuzzy fingerprint matching.
+3. **Email digital footprint / minimum email age** — vendor-backed mitigating signal for consumer addresses; only if shadow-mode data shows the `verify` band is too wide (§14.3.16).
+4. **Behavioural pattern detection** — trial-usage patterns that look like extraction (e.g. burn all credits in 1 hour, then abandon); recovery/verification patterns on post-signup events.
+5. **Additional events** — referral claim, coupon redemption, credit grant, plan downgrade — scored with the same engine; impossible-travel on login events.
+6. **Opt-in cross-customer identity graph** — with explicit legal basis, hashing, and consent framework.
+7. **Mobile SDKs.**
+8. **Enterprise tier** — SSO, audit logs, data residency, SLA.
+9. **Broader "SaaS growth-abuse prevention platform"** positioning.
+
+*Velocity rules were originally deferred here and were promoted into the MVP by the signal analysis (§14.3.10).*
 
 ## 3.5 MVP boundaries summary
 
 | In MVP | Out of MVP |
 |--------|------------|
 | Signup-time scoring API | ML models |
-| Email / IP / device / linkage signals | Cross-customer identity graph |
+| Email / IP / device / linkage / velocity signals | Cross-customer identity graph |
+| Server-set device cookie (survives Safari's 7-day cap) | Face / biometric verification, passkeys as a signal |
 | Rule-based weighted score | Performing OTP / CAPTCHA |
 | `allow` / `verify` / `restrict` recommendation | Payment fraud |
 | Shadow mode | Referral / coupon abuse |

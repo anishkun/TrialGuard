@@ -100,6 +100,14 @@ Official Tor Project exit list (bulk export), refreshed **hourly**. Store as a s
 
 No external source. Maintained in the SDK and server: known headless UA fragments, `navigator.webdriver`, plugin/language array anomalies, known headless WebGL renderer strings ("SwiftShader", "Mesa OffScreen"). Reviewed quarterly.
 
+## 9.7a Velocity counters
+
+No external source. Redis counters keyed on `{tenant, identifier_type, identifier_hash, window}` with TTL equal to the window (1 h or 24 h), incremented after each persisted evaluation and read during enrichment. Identifier types: device id hash, fingerprint hash, IP, IP /24 (v4) or /48 (v6), email domain. Allow-listed IPs are never counted. Memory footprint is negligible (a few keys per signup, all expiring within a day). If Redis is unavailable, velocity reads return `unknown` and the VELOCITY rules do not fire — the same degradation contract as the IP provider.
+
+## 9.7b Phone line type (v1.1, not MVP)
+
+For the `PHONE_VOIP_NONFIXED` rule planned in v1.1 (§14.3.2). Candidate: **Twilio Lookup v2, Line Type Intelligence** — returns `mobile` / `landline` / `fixedVoip` / `nonFixedVoip` / `tollFree` / etc., **$0.008 per request** as of September 2026 (basic validation is free). Alternatives at similar price points exist (Telnyx, Vonage, IPQS phone validation). Requires the raw E.164 number transiently — a change to the data inventory that is deliberately deferred to the second legal pass. Cache per number hash for 30 days; line type rarely changes.
+
 ## 9.8 Summary
 
 | Data | Source | Refresh | Latency path | Vendor cost (MVP) |
@@ -112,6 +120,8 @@ No external source. Maintained in the SDK and server: known headless UA fragment
 | Domain age | RDAP | On first sight, 30 d cache | **Async** | $0 |
 | MX validity | DNS | 7 d cache | Sync, 100 ms timeout | $0 |
 | Headless signatures | Internal | Quarterly review | In-process | $0 |
+| Velocity counters | Redis (internal) | Real-time, TTL = window | Sync, same Redis round-trip as the IP cache | $0 |
+| Phone line type *(v1.1)* | Twilio Lookup or equivalent | 30 d cache per number | Sync, 150 ms timeout | ~$0.008 / uncached lookup |
 
 **Total external vendor dependency in the MVP: one.** Everything else is open data or DNS, which matters both for cost and for the "no third-party black-box scores" explainability stance.
 

@@ -50,6 +50,13 @@ paths:
         on whatever is available. Absence of `client_token` (i.e. the browser SDK did not
         run) is itself a mild risk signal.
 
+        **Set the device cookie.** The response carries `device_id`. Set it on your signup
+        response as a first-party cookie — `tg_did=<device_id>; Max-Age=34560000; Path=/;
+        Secure; HttpOnly; SameSite=Lax` — and pass its value back as `device_id_cookie` on
+        later calls. Safari caps script-written storage at 7 days, so without this cookie
+        the SDK's device identifier expires on iOS before a trial does. The server SDKs do
+        this in one call. See `docs/08-client-token-spec.md` §8.9.
+
         Latency target: p95 < 300 ms. Set a client timeout of ~1 s and fail open.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -67,6 +74,7 @@ paths:
                   ip: "203.0.113.42"
                   user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/128.0 Safari/537.36"
                   client_token: "tgct_v1.eyJ...."
+                  device_id_cookie: "3f9c2a1e-7b4d-4e8a-9c1f-2d5e6a7b8c9d"
                   external_user_id: "usr_8f3k2"
                   metadata:
                     plan: "pro-trial"
@@ -77,6 +85,7 @@ paths:
                   email: "bob@acme-corp.com"
                   ip: "198.51.100.7"
                   user_agent: "Mozilla/5.0 ..."
+                  device_id_cookie: "8a1d4c2b-0e3f-4a6b-8c7d-9e0f1a2b3c4d"
       responses:
         '200':
           description: Signup evaluated.
@@ -104,6 +113,9 @@ paths:
                       - code: "LINK_MULTI_CATEGORY"
                         points: 15
                         message: "Two or more independent identifier categories link to the same prior signup"
+                      - code: "LINK_IDENTITY_GRADE"
+                        points: 15
+                        message: "An identity-grade identifier (email, phone, recovery email or payment method) links to a prior expired trial"
                       - code: "EMAIL_PLUS_ALIAS"
                         points: 10
                         message: "Email uses plus-addressing"
@@ -115,13 +127,15 @@ paths:
                         created_at: "2026-07-02T09:14:31Z"
                         status: "trial_expired"
                         matched_on: ["email_normalized", "device_id"]
+                    device_id: "3f9c2a1e-7b4d-4e8a-9c1f-2d5e6a7b8c9d"
                     signals:
                       email: { normalized_hash: "5f1a…", domain_class: "free", disposable: false, plus_alias: true, mx_valid: true }
                       network: { ip_class: "residential", asn: 7922, asn_class: "isp", country: "US" }
-                      device: { sdk_present: true, device_id_hash: "b71c…", fingerprint_hash: "e09d…", headless: false }
+                      device: { sdk_present: true, device_id_hash: "b71c…", device_id_source: "both", fingerprint_hash: "e09d…", headless: false }
                       behaviour: { time_to_submit_ms: 18400, token_age_ms: 2100 }
-                    ruleset_version: "2026-09-14.1"
-                    evaluated_at: "2026-09-14T10:22:05Z"
+                      velocity: { device_24h: 1, ip_1h: 1, subnet_24h: 3, email_domain_1h: 41 }
+                    ruleset_version: "2026-09-22.1"
+                    evaluated_at: "2026-09-22T10:22:05Z"
                 allow:
                   value:
                     signup_id: "sg_01J7Q4N9P1"
@@ -134,13 +148,15 @@ paths:
                         points: -10
                         message: "Email is on a corporate domain with valid MX"
                     linked_signups: []
+                    device_id: "8a1d4c2b-0e3f-4a6b-8c7d-9e0f1a2b3c4d"
                     signals:
                       email: { normalized_hash: "a2c4…", domain_class: "corporate", disposable: false, plus_alias: false, mx_valid: true }
                       network: { ip_class: "residential", asn: 3320, asn_class: "isp", country: "DE" }
-                      device: { sdk_present: false }
+                      device: { sdk_present: false, device_id_source: "cookie" }
                       behaviour: {}
-                    ruleset_version: "2026-09-14.1"
-                    evaluated_at: "2026-09-14T10:22:05Z"
+                      velocity: { device_24h: 1, ip_1h: 1, subnet_24h: 1, email_domain_1h: 1 }
+                    ruleset_version: "2026-09-22.1"
+                    evaluated_at: "2026-09-22T10:22:05Z"
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/IdempotencyConflict' }
@@ -195,8 +211,12 @@ paths:
         | `converted_to_paid` | Links to this signup apply a mitigating `LINK_TO_PAYING_ACCOUNT` |
         | `trial_expired` | Marks the trial as expired without conversion (the default assumption after the configured trial length) |
         | `trial_active` | Resets to active (e.g. trial extended) |
+        | `verification_passed` | The user completed your `verify` step. Does not change status; used to calibrate the `verify` band |
+        | `verification_failed` | The user did not complete your `verify` step (OTP failed, email never confirmed, abandoned). Does not change status; used to calibrate the `verify` band |
 
-        Multiple feedback events may be sent; the latest wins.
+        `verification_*` outcomes are recorded alongside the status outcomes rather than replacing
+        them — a signup can be `verification_passed` and later `converted_to_paid`. For status
+        outcomes, multiple feedback events may be sent; the latest wins.
       requestBody:
         required: true
         content:
@@ -378,6 +398,15 @@ components:
         client_token:
           type: string
           description: Opaque token from the browser SDK. Omit if the SDK did not run.
+        device_id_cookie:
+          type: string
+          format: uuid
+          description: |
+            Value of the `tg_did` cookie from the incoming request, if present. This is the
+            `device_id` you set on a previous signup response. Server-set `HttpOnly` cookies
+            survive Safari's 7-day cap on script-written storage; the SDK's own identifier
+            does not. When both are present and differ, linkage uses this value and
+            `DEVICE_ID_CONFLICT` fires. See `docs/08-client-token-spec.md` §8.9.
         external_user_id:
           type: string
           maxLength: 255
@@ -386,6 +415,13 @@ components:
           type: string
           description: |
             E.164 phone number, if collected. Stored only as a salted hash and used for linkage.
+        recovery_email:
+          type: string
+          format: email
+          description: |
+            Secondary / recovery email address, if your signup form collects one. Normalised
+            and stored only as a salted hash; matched against prior signups' primary and
+            recovery emails for linkage.
         payment_fingerprint:
           type: string
           maxLength: 255
@@ -412,11 +448,20 @@ components:
 
     EvaluateResponse:
       type: object
-      required: [signup_id, score, action, shadow_mode, thresholds, reasons, linked_signups, signals, ruleset_version, evaluated_at]
+      required: [signup_id, score, action, shadow_mode, thresholds, reasons, linked_signups, device_id, signals, ruleset_version, evaluated_at]
       properties:
         signup_id:
           type: string
           description: Use this for feedback and deletion. `null` when `dry_run` is true.
+        device_id:
+          type: string
+          format: uuid
+          description: |
+            The canonical device identifier for this browser. **Set it as a first-party cookie
+            on your signup response**: `tg_did=<device_id>; Max-Age=34560000; Path=/; Secure;
+            HttpOnly; SameSite=Lax`, and send it back as `device_id_cookie` on later calls.
+            Resolution order: SDK value from `client_token` → `device_id_cookie` → newly
+            generated. Always present, including for server-only integrations.
         score:
           type: integer
           minimum: 0
@@ -516,17 +561,25 @@ components:
         - DEVICE_UA_PLATFORM_MISMATCH
         - DEVICE_SDK_ABSENT
         - DEVICE_STORAGE_BLOCKED
+        - DEVICE_ID_CONFLICT
         # Linkage
         - LINK_EMAIL_NORMALIZED_EXPIRED_TRIAL
         - LINK_PAYMENT_FINGERPRINT_EXPIRED_TRIAL
         - LINK_DEVICE_ID_EXPIRED_TRIAL
         - LINK_PHONE_EXPIRED_TRIAL
+        - LINK_RECOVERY_EMAIL_EXPIRED_TRIAL
         - LINK_FINGERPRINT_EXPIRED_TRIAL
         - LINK_DEVICE_BOTH
         - LINK_IP_UA_EXPIRED_TRIAL
         - LINK_MULTI_CATEGORY
+        - LINK_IDENTITY_GRADE
         - LINK_COUNT_3PLUS
         - LINK_TO_PAYING_ACCOUNT
+        # Velocity
+        - VELOCITY_DEVICE_24H
+        - VELOCITY_IP_1H
+        - VELOCITY_SUBNET_24H
+        - VELOCITY_EMAIL_DOMAIN_1H
         # Behaviour
         - BEHAVIOUR_TOKEN_REPLAY
         - BEHAVIOUR_TOKEN_IP_MISMATCH
@@ -557,7 +610,7 @@ components:
           type: array
           items:
             type: string
-            enum: [email_normalized, device_id, fingerprint, ip_ua, phone, payment_fingerprint]
+            enum: [email_normalized, device_id, fingerprint, ip_ua, phone, recovery_email, payment_fingerprint]
 
     Signals:
       type: object
@@ -584,6 +637,10 @@ components:
           properties:
             sdk_present: { type: boolean }
             device_id_hash: { type: string }
+            device_id_source:
+              type: string
+              enum: [sdk, cookie, both, conflict, none]
+              description: Where the device id came from. `conflict` means both were present and differed (linkage used the cookie value).
             fingerprint_hash: { type: string }
             headless: { type: boolean }
             storage_blocked: { type: boolean }
@@ -594,6 +651,14 @@ components:
             time_to_submit_ms: { type: integer }
             token_age_ms: { type: integer }
             token_ip_match: { type: boolean }
+        velocity:
+          type: object
+          description: Signup counts in the tenant's configured windows, including this signup. Allow-listed IPs are not counted.
+          properties:
+            device_24h: { type: integer, description: Signups from this device id or fingerprint in the last 24 h }
+            ip_1h: { type: integer }
+            subnet_24h: { type: integer, description: Signups from the same /24 (v4) or /48 (v6) in the last 24 h }
+            email_domain_1h: { type: integer }
 
     ClientSignals:
       type: object
@@ -603,11 +668,17 @@ components:
         sdk_version: { type: string }
         device_id:
           type: string
-          description: Random UUID persisted in localStorage + first-party cookie. Generated on first load.
+          description: |
+            Random UUID persisted in localStorage + JS-set first-party cookie. Generated on first
+            load. Note that Safari expires this after 7 days of inactivity; the durable copy is
+            the server-set `tg_did` cookie the customer's backend sets from the `evaluate` response.
         fingerprint_components:
           type: object
           additionalProperties: true
-          description: Canvas, WebGL, fonts, screen, timezone, language, platform, hardware concurrency, etc.
+          description: |
+            Canvas, WebGL vendor/renderer, audio-context hash, fonts, screen dimensions + DPR,
+            timezone, languages, platform, client hints, hardware concurrency, touch support,
+            storage-quota bucket. Nothing that requires a permission prompt.
         automation_markers:
           type: object
           properties:
@@ -627,7 +698,7 @@ components:
       properties:
         outcome:
           type: string
-          enum: [confirmed_abuse, confirmed_legit, converted_to_paid, trial_expired, trial_active]
+          enum: [confirmed_abuse, confirmed_legit, converted_to_paid, trial_expired, trial_active, verification_passed, verification_failed]
         note:
           type: string
           maxLength: 1000
@@ -683,6 +754,33 @@ components:
         allowlist_ip_ranges:
           type: array
           items: { type: string, description: CIDR notation }
+        velocity:
+          $ref: '#/components/schemas/VelocitySettings'
+
+    VelocitySettings:
+      type: object
+      description: |
+        Thresholds at which the VELOCITY rules fire. Defaults suit a B2B product doing tens to
+        hundreds of signups a day; consumer products with thousands should raise `ip_1h` and
+        `email_domain_1h`. See `docs/07-risk-engine-rules.md` VELOCITY.
+      properties:
+        device_24h:
+          type: integer
+          minimum: 2
+          default: 3
+          description: Signups from one device id / fingerprint in 24 h before `VELOCITY_DEVICE_24H` fires.
+        ip_1h:
+          type: integer
+          minimum: 2
+          default: 5
+        subnet_24h:
+          type: integer
+          minimum: 2
+          default: 20
+        email_domain_1h:
+          type: integer
+          minimum: 2
+          default: 10
 
     SettingsUpdate:
       type: object
@@ -694,6 +792,7 @@ components:
         retention_days: { type: integer }
         allowlist_email_domains: { type: array, items: { type: string } }
         allowlist_ip_ranges: { type: array, items: { type: string } }
+        velocity: { $ref: '#/components/schemas/VelocitySettings' }
 
     Error:
       type: object
