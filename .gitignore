@@ -6,7 +6,7 @@ coverage/
 .env
 .env.*
 !.env.example
-data/
+/data/
 .local/
 .venv/
 __pycache__/
