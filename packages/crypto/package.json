@@ -1,0 +1,17 @@
+{
+  "name": "@trialguard/crypto",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Client tokens, API keys, IDs and envelope encryption",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ulid": "^3.0.2"
+  }
+}

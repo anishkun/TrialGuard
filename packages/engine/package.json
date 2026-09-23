@@ -1,0 +1,19 @@
+{
+  "name": "@trialguard/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TrialGuard risk engine: pure, versioned, explainable rule scoring (docs/07-risk-engine-rules.md)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": ["src", "ruleset"],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "yaml": "^2.8.1",
+    "zod": "^4.1.5"
+  }
+}

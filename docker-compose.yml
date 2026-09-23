@@ -1,0 +1,28 @@
+# Local infrastructure matching production shape (docs/15-architecture.md §15.10).
+# Not required for development — without DATABASE_URL / VALKEY_URL the API runs on PGlite and an
+# in-process store. Use this to test against real Postgres + Valkey.
+#
+#   docker compose up -d
+#   DATABASE_OWNER_URL=postgres://postgres:dev@localhost:5432/trialguard pnpm --filter @trialguard/db migrate
+#   DATABASE_URL=postgres://tg_api:dev@localhost:5432/trialguard VALKEY_URL=redis://localhost:6379 pnpm --filter @trialguard/api dev
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: trialguard
+      POSTGRES_PASSWORD: dev
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/dev/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+  valkey:
+    image: valkey/valkey:8-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+volumes:
+  pgdata:

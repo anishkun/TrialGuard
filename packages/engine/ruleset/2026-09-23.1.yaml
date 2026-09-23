@@ -1,0 +1,97 @@
+# TrialGuard ruleset — mirrors docs/07-risk-engine-rules.md.
+# 2026-09-23.1: added BEHAVIOUR_TOKEN_INVALID (+50, hard rule): a forged or malformed client token is
+# scored instead of rejected, so garbage in the token field can no longer force a fail-open `allow`.
+# Changing any number here is a ruleset change: bump `version`, update §7, and make the
+# scenario fixtures (packages/engine/test) pass. Rule *categories* are structural and live
+# in code (src/codes.ts); only weights, caps and thresholds are tunable here.
+
+version: "2026-09-23.1"
+
+categories:
+  EMAIL: { cap: 40 }
+  NETWORK: { cap: 30 }
+  DEVICE: { cap: 30 }
+  LINKAGE: { cap: 80 }
+  VELOCITY: { cap: 40 }
+  BEHAVIOUR: { cap: 50 }
+  MITIGATING: { floor: -30 }
+
+# If no LINKAGE rule, no VELOCITY rule and no hard rule contributed points, score <= cap.
+gate:
+  cap: 65
+  hard_rules:
+    - DEVICE_HEADLESS
+    - BEHAVIOUR_TOKEN_REPLAY
+    - BEHAVIOUR_TOKEN_INVALID
+    - BEHAVIOUR_TOKEN_IP_MISMATCH
+    - BEHAVIOUR_TOKEN_UA_MISMATCH
+
+thresholds:
+  verify: 50
+  restrict: 80
+
+link_status_multipliers:
+  trial_expired: 1.0
+  confirmed_abuse: 1.0
+  trial_active: 0.5
+  converted_to_paid: 0
+  confirmed_legit: 0
+
+points:
+  # EMAIL
+  EMAIL_DISPOSABLE: 40
+  EMAIL_NO_MX: 25
+  EMAIL_DOMAIN_NEW: 20
+  EMAIL_PATTERN_SEQUENTIAL: 15
+  EMAIL_PLUS_ALIAS: 10
+  EMAIL_FREE_PROVIDER: 5
+  EMAIL_CORPORATE: -10
+  # NETWORK
+  IP_TOR: 25
+  IP_DATACENTER: 20
+  IP_VPN_PROXY: 15
+  IP_GEO_TZ_MISMATCH: 10
+  # DEVICE
+  DEVICE_HEADLESS: 30
+  DEVICE_UA_PLATFORM_MISMATCH: 15
+  DEVICE_SDK_ABSENT: 10
+  DEVICE_STORAGE_BLOCKED: 5
+  DEVICE_ID_CONFLICT: 10
+  # LINKAGE (points at multiplier 1.0)
+  LINK_EMAIL_NORMALIZED_EXPIRED_TRIAL: 50
+  LINK_PAYMENT_FINGERPRINT_EXPIRED_TRIAL: 50
+  LINK_DEVICE_ID_EXPIRED_TRIAL: 45
+  LINK_PHONE_EXPIRED_TRIAL: 40
+  LINK_RECOVERY_EMAIL_EXPIRED_TRIAL: 40
+  LINK_FINGERPRINT_EXPIRED_TRIAL: 30
+  LINK_DEVICE_BOTH: 10
+  LINK_IP_UA_EXPIRED_TRIAL: 15
+  LINK_MULTI_CATEGORY: 15
+  LINK_IDENTITY_GRADE: 15
+  LINK_COUNT_3PLUS: 20
+  LINK_TO_PAYING_ACCOUNT: -20
+  # VELOCITY
+  VELOCITY_DEVICE_24H: 35
+  VELOCITY_IP_1H: 20
+  VELOCITY_SUBNET_24H: 10
+  VELOCITY_EMAIL_DOMAIN_1H: 15
+  # BEHAVIOUR
+  BEHAVIOUR_TOKEN_REPLAY: 50
+  BEHAVIOUR_TOKEN_INVALID: 50
+  BEHAVIOUR_TOKEN_IP_MISMATCH: 15
+  BEHAVIOUR_TOKEN_UA_MISMATCH: 15
+  BEHAVIOUR_FAST_SUBMIT: 15
+  BEHAVIOUR_NO_INTERACTION: 10
+
+params:
+  email_domain_new_max_days: 30        # EMAIL_DOMAIN_NEW fires below this age
+  email_corporate_min_age_days: 365    # EMAIL_CORPORATE needs a domain older than this
+  fast_submit_ms: 3000                 # BEHAVIOUR_FAST_SUBMIT fires below this
+  shared_asn_factor: 0.5               # IP_ASN_SHARED halves IP-based linkage and IP velocity
+  count_3plus_min_prior: 2             # LINK_COUNT_3PLUS: this signup is at least the 3rd
+
+velocity_defaults:
+  device_24h: 3
+  ip_1h: 5
+  subnet_24h: 20
+  email_domain_1h: 10

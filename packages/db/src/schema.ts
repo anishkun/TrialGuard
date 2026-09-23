@@ -1,0 +1,105 @@
+/**
+ * Typed view of migrations/*.sql for Drizzle queries. The SQL files are the source of truth
+ * (they carry the RLS policies); test/db.test.ts round-trips every table to catch drift.
+ */
+import { boolean, customType, index, integer, jsonb, pgTable, primaryKey, smallint, text, timestamp } from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType: () => 'bytea',
+  fromDriver: (v) => (Buffer.isBuffer(v) ? v : Buffer.from(v)),
+});
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
+
+export const organisations = pgTable('organisations', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const tenants = pgTable('tenants', {
+  id: text('id').primaryKey(),
+  orgId: text('org_id').notNull(),
+  mode: text('mode', { enum: ['live', 'test'] }).notNull(),
+  plan: text('plan', { enum: ['free', 'starter', 'growth', 'scale'] }).notNull().default('free'),
+  saltWrapped: bytea('salt_wrapped').notNull(),
+  dekWrapped: bytea('dek_wrapped').notNull(),
+  tokenSecretWrapped: bytea('token_secret_wrapped').notNull(),
+  settings: jsonb('settings').$type<Record<string, unknown>>().notNull().default({}),
+  evaluationsThisPeriod: integer('evaluations_this_period').notNull().default(0),
+  periodResetAt: ts('period_reset_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const apiKeys = pgTable('api_keys', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  kind: text('kind', { enum: ['secret', 'publishable'] }).notNull(),
+  sha256: text('sha256').notNull().unique(),
+  last4: text('last4').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  revokedAt: ts('revoked_at'),
+});
+
+export type SignupStatusValue = 'trial_active' | 'trial_expired' | 'converted_to_paid' | 'confirmed_abuse' | 'confirmed_legit';
+export type ActionValue = 'allow' | 'verify' | 'restrict';
+
+export const signups = pgTable(
+  'signups',
+  {
+    id: text('id').primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    status: text('status').$type<SignupStatusValue>().notNull().default('trial_active'),
+    trialEndsAt: ts('trial_ends_at').notNull(),
+    score: smallint('score').notNull(),
+    action: text('action').$type<ActionValue>().notNull(),
+    recommendedAction: text('recommended_action').$type<ActionValue>().notNull(),
+    shadowMode: boolean('shadow_mode').notNull(),
+    reasons: jsonb('reasons').$type<unknown[]>().notNull(),
+    linkedSignups: jsonb('linked_signups').$type<unknown[]>().notNull(),
+    signals: jsonb('signals').$type<Record<string, unknown>>().notNull(),
+    rulesetVersion: text('ruleset_version').notNull(),
+    emailEnc: bytea('email_enc'),
+    ipEnc: bytea('ip_enc'),
+    uaEnc: bytea('ua_enc'),
+    rawPurgeAt: ts('raw_purge_at').notNull(),
+    externalUserId: text('external_user_id'),
+    metadata: jsonb('metadata').$type<Record<string, string>>().notNull().default({}),
+    ja4Hash: text('ja4_hash'),
+    idempotencyKey: text('idempotency_key'),
+    requestHash: text('request_hash'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('signups_tenant_created').on(t.tenantId, t.createdAt)],
+);
+
+export const signupIdentifiers = pgTable(
+  'signup_identifiers',
+  {
+    tenantId: text('tenant_id').notNull(),
+    kind: text('kind').notNull(),
+    hash: bytea('hash').notNull(),
+    signupId: text('signup_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.hash, t.kind, t.signupId] })],
+);
+
+export const feedback = pgTable('feedback', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  signupId: text('signup_id').notNull(),
+  outcome: text('outcome').notNull(),
+  note: text('note'),
+  source: text('source', { enum: ['api', 'dashboard', 'automated'] }).notNull(),
+  recordedAt: ts('recorded_at').notNull().defaultNow(),
+});
+
+export const securityEvents = pgTable('security_events', {
+  id: text('id').primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  kind: text('kind').notNull(),
+  detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
+
+export const schema = { organisations, tenants, apiKeys, signups, signupIdentifiers, feedback, securityEvents };

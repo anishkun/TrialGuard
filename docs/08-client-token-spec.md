@@ -46,6 +46,8 @@ Browser (SDK)                     TrialGuard                        Customer bac
      │       (HttpOnly, 400 days, customer's own domain — see §8.9)        │
 ```
 
+**Interaction beacon.** Because the token is issued at page load, the SDK reports the first pointer/keyboard event separately: `POST /client-tokens/interaction {client_token}` (publishable key, `fetch` with `keepalive`), which marks the pending record. `BEHAVIOUR_NO_INTERACTION` fires when the token was issued but no beacon arrived before evaluation.
+
 The SDK obtains the token **at page load**, not at submit, so that form-submit latency is unaffected and so that `page_loaded_at → submit` timing can be measured server-side (issue time vs. evaluate time) without trusting the client's clock.
 
 Step 7 is the customer's one line of extra integration: setting the returned `device_id` as a first-party `HttpOnly` cookie so it survives Safari's 7-day cap on script-written storage (§8.9).
@@ -80,7 +82,7 @@ tgct_v1.<payload_b64url>.<signature_b64url>
 | `tid` | Token ID. Primary key of the pending record; the consumed flag lives there |
 | `ten` | Tenant ID. Prevents a token from tenant A being evaluated by tenant B's secret key |
 | `iat` / `exp` | Issued / expires (Unix seconds). TTL **15 minutes** |
-| `iph` | Salted hash of the IP that requested the token (v4: full address; v6: /64) |
+| `iph` | Salted hash of the **prefix** of the IP that requested the token (v4: /24; v6: /48). Hashing the prefix rather than the full address is what makes the §8.4 tolerance check possible: a hash cannot be compared "within the same /24" |
 | `uah` | Salted hash of the requesting user-agent |
 
 The payload deliberately contains **no device signals** — those are stored server-side against `tid` and never leave TrialGuard. The token is a receipt, not a container.
@@ -98,18 +100,18 @@ In order; the first failure determines the outcome.
 
 | Check | On failure |
 |-------|------------|
-| Prefix is `tgct_v1` | `400 invalid_client_token` |
-| Signature valid for the calling tenant's secret | `400 invalid_client_token` (forgery attempt — also logged and surfaced in the dashboard as a security event) |
-| `ten` matches the calling tenant | `400 invalid_client_token` |
+| Prefix is `tgct_v1` | Reason `BEHAVIOUR_TOKEN_INVALID` (+50, hard rule); evaluated as if the SDK were absent |
+| Signature valid for the calling tenant's secret | Reason `BEHAVIOUR_TOKEN_INVALID` (+50); forgery attempt, also logged and surfaced in the dashboard as a security event |
+| `ten` matches the calling tenant | Reason `BEHAVIOUR_TOKEN_INVALID` (+50) |
 | `exp` not passed | Treated as **absent** token: `DEVICE_SDK_ABSENT` fires, plus reason `BEHAVIOUR_TOKEN_EXPIRED` (0 points, informational). Evaluation proceeds |
-| `tid` exists in pending store | `400 invalid_client_token` (should not happen for a validly signed token; indicates store loss — alert) |
+| `tid` exists in pending store | Treated as **absent** token (`DEVICE_SDK_ABSENT`). Should not happen for a validly signed token; it indicates pending-store loss, so it raises an operational alert. It is not a client error |
 | `tid` not already consumed | Reason `BEHAVIOUR_TOKEN_REPLAY` (+50). Evaluation **proceeds** using the stored signals, so the score reflects both the replay and whatever else is known |
-| `iph` matches evaluate-time IP (v4: same /24; v6: same /48) | Reason `BEHAVIOUR_TOKEN_IP_MISMATCH` (+15). Proceeds |
+| `iph` matches evaluate-time IP (v4: same /24; v6: same /48) — **compared only when both addresses are the same family** | Reason `BEHAVIOUR_TOKEN_IP_MISMATCH` (+15). Proceeds. If the token was issued over IPv4 and the signup arrives over IPv6 (or the reverse), the check is skipped. Dual-stack users routinely reach the customer's site and our API over different families (Happy Eyeballs), and flagging that would penalise honest users. Found by the real-browser test, 23 Sept 2026 |
 | `uah` matches evaluate-time UA | Reason `BEHAVIOUR_TOKEN_UA_MISMATCH` (+15). Proceeds |
 
 Then: mark `tid` consumed (atomically — `UPDATE … WHERE consumed_at IS NULL` or Redis `SET NX`), load the stored signals, compute `time_to_submit_ms = evaluated_at − iat`, and evaluate.
 
-**Principle:** malformed or forged tokens are rejected as client errors (the customer's integration is broken or someone is attacking the customer's backend). Semantically suspicious but well-formed tokens (expired, replayed, mismatched) are *scored*, not rejected — they are evidence.
+**Principle:** every token problem is *scored*, never rejected. The token travels through the end user's browser, so the end user controls it. If a bad token produced a `400`, the customer's server SDK would fail open (NFR-2.2) and an abuser could turn any signup into an `allow` by sending garbage. *(Changed 23 Sept 2026. The first draft rejected malformed/forged tokens with `400 invalid_client_token`.)* The same applies to `device_id_cookie`: a value that is not a UUID is ignored, not rejected.
 
 ## 8.5 Pending-token store
 
@@ -172,7 +174,7 @@ Sources: §14.7 of the signal analysis.
 ### The contract
 
 1. **Issue.** The SDK generates or reads `device_id` (random UUID v4) from localStorage / JS cookie `tg_did_js` and sends it in `POST /client-tokens` as today.
-2. **Return.** `POST /signups/evaluate` returns `device_id` in the response — the canonical value TrialGuard has associated with this signup. It is the SDK's value if one arrived in the token, else the `device_id_cookie` value if the customer sent one, else a freshly generated UUID (so server-only integrations get a device id too, from the second visit onward).
+2. **Return.** `POST /signups/evaluate` returns `device_id` in the response — the canonical value TrialGuard has associated with this signup. It is the `device_id_cookie` value if the customer sent a valid one (the durable copy), else the SDK's value from the token, else a freshly generated UUID (so server-only integrations get a device id too, from the second visit onward). *(Cookie-first since 23 Sept 2026: returning the SDK value on a conflict would overwrite the surviving cookie with the value that was just reset.)*
 3. **Set.** The customer's backend sets it as a cookie on its own signup response. The server SDKs provide a one-liner:
 
    ```

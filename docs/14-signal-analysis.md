@@ -95,6 +95,8 @@ What we verified: Fingerprint (the company) states that its open-source **Finger
 
 **Two extra things to compute server-side, not client-side**, because they are the parts that resist spoofing: the TLS/HTTP fingerprint (JA4 or equivalent) of the connection that hit the token endpoint, and the HTTP header order. These are cheap if the token endpoint sits behind a proxy that exposes them and they are the first things a headless-browser abuser fails to fake. Mark as **MVP-optional** — include if the hosting layer exposes them for free, otherwise v1.1.
 
+*Update (§15.4, 23 Sept 2026):* the chosen hosting layer does expose it. CloudFront adds a `CloudFront-Viewer-JA4-Fingerprint` header at no extra fee, so the JA4 hash is **collected and stored in the MVP**. No scoring rule uses it until shadow-mode data shows its collision rate. HTTP header order stays v1.1.
+
 ### 14.3.6 Cookies / local storage
 
 See §14.3.4. Not a separate signal.
@@ -196,7 +198,7 @@ Zero new vendors versus §9.8. One new response field and one server-SDK helper 
 
 | Phase | Signal work | Trigger to start |
 |---|---|---|
-| **v1.1** | Phone line-type (non-fixed VoIP) via Twilio Lookup or equivalent; card BIN prepaid/virtual; TLS/HTTP fingerprint if not already free; `verification_failed` feedback outcome; `recovery_email` hash | First design partner in enforce mode |
+| **v1.1** | Phone line-type (non-fixed VoIP) via Twilio Lookup or equivalent; card BIN prepaid/virtual; JA4 scoring rule (hash already collected in MVP, §15.4) and HTTP header order; `verification_failed` feedback outcome; `recovery_email` hash | First design partner in enforce mode |
 | **v1.x** | Email digital footprint / minimum email age (vendor) as a mitigating signal; keystroke/paste heuristics; recovery-pattern rules on post-signup events | Shadow-mode data shows `verify` band > 15% of honest consumer signups, or bots slipping past the light behaviour checks |
 | **v2** | Referral-claim and coupon events on the same engine; impossible-travel on login events; learned fuzzy fingerprint matching from feedback | Additional-events work (§3.4 item 4) |
 | **Never** | Face / biometric verification; passkeys as an identifier; third-party opaque risk scores; cross-customer graph without the consent framework in §3.4 item 5 | — |

@@ -48,7 +48,7 @@ import TrialGuard from '@trialguard/sdk';
 TrialGuard.init({ publishableKey: 'tg_pk_test_…' });
 ```
 
-The SDK is ~12 KB gzipped, loads asynchronously, never blocks your page, and never blocks your form. It collects device signals and fetches a short-lived token in the background.
+The SDK is ~21 KB gzipped (most of it the open-source FingerprintJS and BotD libraries), loads asynchronously, never blocks your page, and never blocks your form. It makes no requests to anyone but TrialGuard. It collects device signals and fetches a short-lived token in the background.
 
 When the user submits, include the token in your request to your backend:
 
