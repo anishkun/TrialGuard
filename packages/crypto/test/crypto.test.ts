@@ -100,3 +100,24 @@ describe('ids', () => {
     expect([...ids].sort()).toEqual(ids);
   });
 });
+
+describe('AwsKmsKeyProvider', () => {
+  it('wraps and unwraps through KMS with an encryption context', async () => {
+    const { AwsKmsKeyProvider } = await import('../src/aws-kms.ts');
+    const plaintext = randomBytes(32);
+    const sent: { name: string; input: Record<string, unknown> }[] = [];
+    const client = {
+      send: async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+        sent.push({ name: cmd.constructor.name, input: cmd.input });
+        return cmd.constructor.name === 'GenerateDataKeyCommand'
+          ? { Plaintext: plaintext, CiphertextBlob: Buffer.from('wrapped!') }
+          : { Plaintext: plaintext };
+      },
+    };
+    const kms = new AwsKmsKeyProvider('alias/trialguard', client as never);
+    const { wrapped } = await kms.generateDataKey();
+    expect(await kms.unwrapDataKey(wrapped)).toEqual(plaintext);
+    expect(sent.map((s) => s.name)).toEqual(['GenerateDataKeyCommand', 'DecryptCommand']);
+    for (const s of sent) expect(s.input).toMatchObject({ KeyId: 'alias/trialguard', EncryptionContext: { purpose: 'trialguard-tenant-key' } });
+  });
+});

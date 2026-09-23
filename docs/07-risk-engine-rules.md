@@ -206,7 +206,7 @@ Each scenario is a future test fixture. "Expected" is what the product *should* 
 1. ~~**S15** — token replay is under-weighted.~~ **Resolved in `2026-09-22.1`:** `BEHAVIOUR_TOKEN_REPLAY` +50, BEHAVIOUR cap 50 (§14.3.11).
 2. ~~**S16** — a single identity-grade link should reach `restrict` with mild corroboration.~~ **Resolved in `2026-09-22.1`:** `LINK_IDENTITY_GRADE` +15 (§14.3.7).
 3. Should `EMAIL_FREE_PROVIDER` exist at all? It adds 5 to almost every consumer signup and only functions as a relative discount for corporate. Alternative: drop it and make `EMAIL_CORPORATE` −15.
-4. `DEVICE_SDK_ABSENT` — make it a per-tenant setting (default +10, server-only tenants set 0)?
+4. ~~`DEVICE_SDK_ABSENT` — make it a per-tenant setting?~~ **Resolved:** tenant setting `sdk_absent_neutral` scores it 0 (dashboard Settings → Scoring → Advanced).
 5. **Velocity defaults** — the windows and thresholds in the VELOCITY table are guesses. A B2B tool doing 50 signups/day and a consumer app doing 5,000/day need different numbers; confirm the defaults against design-partner volumes in shadow mode before enforcing.
 
 ## 7.4 Calibration plan

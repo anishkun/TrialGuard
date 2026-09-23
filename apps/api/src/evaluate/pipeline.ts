@@ -6,8 +6,7 @@ import { decide, evaluate as runEngine, type EngineResult, type Link, type Signa
 import { geoTzMismatch, ipClassOf, isHeadless, type IpIntel, type IpIntelProvider, type MxResolver, type ReferenceData } from '@trialguard/enrichment';
 import { identifiersFor, normaliseEmail, normalisePhone, parseIp, type StoredIdentifier } from '@trialguard/linkage';
 import { ApiError } from '../errors.ts';
-import type { Kv } from '../kv.ts';
-import type { TenantContext } from '../tenancy.ts';
+import { type Kv, type TenantContext } from '@trialguard/core';
 import { findLinks, type LinkedSignup } from './linkage.ts';
 import { checkClientToken, isUuid, type TokenOutcome } from './token.ts';
 import { counters, incrementVelocity, readVelocity } from './velocity.ts';
@@ -157,7 +156,10 @@ export async function evaluateSignup(
   const result = runEngine({
     signals,
     links: engineLinks,
-    settings: { velocity: tenant.settings.velocity },
+    settings: {
+      velocity: tenant.settings.velocity,
+      ...(tenant.settings.sdk_absent_neutral && { pointOverrides: { DEVICE_SDK_ABSENT: 0 } }),
+    },
   });
   const decision = decide({
     score: result.score,

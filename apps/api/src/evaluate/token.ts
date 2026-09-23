@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto';
 import { bindingHash, newId, signClientToken, TOKEN_TTL_SECONDS, verifyClientToken } from '@trialguard/crypto';
 import { fingerprintComposite, isHeadless, uaPlatformMismatch } from '@trialguard/enrichment';
 import { parseIp } from '@trialguard/linkage';
-import type { Kv } from '../kv.ts';
-import type { TenantContext } from '../tenancy.ts';
+import { type Kv, type TenantContext } from '@trialguard/core';
 
 /** Server-side record behind a client token (docs/08-client-token-spec.md §8.5). */
 export interface PendingToken {

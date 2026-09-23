@@ -7,10 +7,7 @@ import { LocalKeyProvider } from '@trialguard/crypto';
 import { asOwner, createPgliteDb } from '@trialguard/db/pglite';
 import { DATASETS, loadReferenceData, type MxResolver } from '@trialguard/enrichment';
 import { buildApp } from '../src/app.ts';
-import { MemoryKv } from '../src/kv.ts';
-import { provisionOrganisation, type ProvisionedOrganisation } from '../src/provision.ts';
-import type { Plan } from '../src/settings.ts';
-import { Tenancy } from '../src/tenancy.ts';
+import { MemoryKv, type Plan, type ProvisionedOrganisation, provisionOrganisation, Tenancy } from '@trialguard/core';
 
 export interface Harness {
   app: FastifyInstance;

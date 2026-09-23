@@ -1,5 +1,5 @@
 import { bindingHash } from '@trialguard/crypto';
-import type { Kv } from '../kv.ts';
+import type { Kv } from '@trialguard/core';
 
 /**
  * Account-farming counters (docs/09-data-sources.md §9.7a): fixed windows keyed on

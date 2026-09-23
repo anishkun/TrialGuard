@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { INFORMATIONAL_CODES, REASON_CODES, type ReasonCode, type ScoredCode } from './codes.ts';
+import { RULESET_SOURCES } from './rulesets.generated.ts';
 
 const scoredCodes = REASON_CODES.filter((c) => !(INFORMATIONAL_CODES as readonly string[]).includes(c)) as ScoredCode[];
 
@@ -87,7 +88,10 @@ export function rulesetByVersion(version: string): Ruleset {
   if (!/^\d{4}-\d{2}-\d{2}\.\d+$/.test(version)) throw new Error(`invalid ruleset version "${version}"`);
   let rs = loaded.get(version);
   if (!rs) {
-    rs = loadRulesetFile(new URL(`../ruleset/${version}.yaml`, import.meta.url));
+    // Embedded copies of ruleset/*.yaml (bundler-safe; a test keeps them identical to the files).
+    const source = RULESET_SOURCES[version];
+    if (!source) throw new Error(`unknown ruleset version "${version}"`);
+    rs = parseRuleset(source);
     if (rs.version !== version) throw new Error(`ruleset file ${version}.yaml declares version ${rs.version}`);
     loaded.set(version, rs);
   }

@@ -5,13 +5,15 @@
   "description": "Client tokens, API keys, IDs and envelope encryption",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./aws-kms": "./src/aws-kms.ts"
   },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "ulid": "^3.0.2"
+    "ulid": "^3.0.2",
+    "@aws-sdk/client-kms": "^3.1138.0"
   }
 }

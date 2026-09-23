@@ -1,7 +1,7 @@
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from 'fastify';
 import { newId } from '@trialguard/crypto';
 import { feedback, signupIdentifiers, signups, tenants, withTenant, type Db } from '@trialguard/db';
 import type { IpIntelProvider, MxResolver, ReferenceData } from '@trialguard/enrichment';
@@ -9,11 +9,9 @@ import { hashIdentifier, normaliseEmail } from '@trialguard/linkage';
 import { ApiError, notFound } from './errors.ts';
 import { evaluateSignup, type DomainAgeSource, type EvaluateBody } from './evaluate/pipeline.ts';
 import { issueClientToken, recordInteraction, type ClientSignalsBody } from './evaluate/token.ts';
-import type { Kv } from './kv.ts';
+import { type Kv, parseSettings, PLAN_FEATURES, SettingsPatchSchema, type Tenancy, type TenantContext } from '@trialguard/core';
 import { loadContract } from './openapi.ts';
 import { signupRecord } from './records.ts';
-import { PLAN_FEATURES, parseSettings, SettingsPatchSchema } from './settings.ts';
-import type { Tenancy, TenantContext } from './tenancy.ts';
 
 export interface AppDeps {
   db: Db;
@@ -25,8 +23,8 @@ export interface AppDeps {
   domainAge: DomainAgeSource;
   now?: () => Date;
   logger?: boolean | object;
-  /** Trust X-Forwarded-For from the load balancer / CDN (production: true). */
-  trustProxy?: boolean;
+  /** Proxy hops to trust for the client IP (production: 2, CloudFront + load balancer). */
+  trustProxy?: boolean | number;
   rateLimits?: { evaluatePerMinute: number; clientTokensPerIpPerMinute: number };
 }
 
@@ -47,7 +45,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const now = deps.now ?? (() => new Date());
   const app = Fastify({
     logger: deps.logger ?? false,
-    trustProxy: deps.trustProxy ?? false,
+    trustProxy: (deps.trustProxy ?? false) as FastifyServerOptions['trustProxy'],
     genReqId: () => newId('req'),
     bodyLimit: 256 * 1024,
     ajv: { customOptions: { strict: false, removeAdditional: false, coerceTypes: false } },

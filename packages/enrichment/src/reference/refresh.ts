@@ -20,6 +20,8 @@ export interface RefreshOptions {
   /** Replace even if the sanity checks fail (operator override). */
   force?: boolean;
   ipinfoToken?: string;
+  /** Also download the ASN/country MMDB (needs `ipinfoToken`). Default: only when refreshing everything. */
+  mmdb?: boolean;
   fetch?: typeof fetch;
   now?: () => Date;
 }
@@ -66,7 +68,7 @@ export async function refreshReferenceData(opts: RefreshOptions): Promise<Refres
     }
   }
 
-  if (opts.ipinfoToken && (!opts.datasets || opts.datasets.length === 0)) {
+  if (opts.ipinfoToken && (opts.mmdb ?? (!opts.datasets || opts.datasets.length === 0))) {
     try {
       const res = await doFetch(ipinfoLiteUrl(opts.ipinfoToken), { signal: AbortSignal.timeout(300_000) });
       if (!res.ok) throw new Error(`ipinfo-lite: HTTP ${res.status}`);

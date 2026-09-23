@@ -1,0 +1,31 @@
+---
+title: TrialGuard documentation
+description: Score new signups for the likelihood that they are a repeat free-trial user, and see exactly why.
+template: splash
+hero:
+  tagline: Score each new signup for how likely it is to be a repeat free-trial user. You get a recommendation (allow, verify or restrict) and every reason behind it.
+  actions:
+    - text: Quickstart
+      link: /quickstart/
+      variant: primary
+    - text: API reference
+      link: /reference/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+  <Card title="One script, one call">
+    Add the browser script to your signup page and call `POST /v1/signups/evaluate` from your backend. Most teams have a first scored signup within an hour.
+  </Card>
+  <Card title="Shadow mode first">
+    New accounts score every signup but always answer `allow`. You see what would have been caught before anyone is blocked.
+  </Card>
+  <Card title="Every score explained">
+    A score is the sum of its reasons. There are no hidden contributions. Read the [reason codes](/concepts/reason-codes/).
+  </Card>
+  <Card title="Never on your critical path">
+    The SDKs fail open. If TrialGuard is slow or unreachable, your signup goes through as `allow`.
+  </Card>
+</CardGrid>

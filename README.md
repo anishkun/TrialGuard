@@ -52,6 +52,9 @@ pnpm refresh-data      # download disposable-email, Tor, VPN and datacenter list
 pnpm dev               # API on :8080; prints development API keys on first start
 pnpm test              # every package: engine scenarios, RLS, end-to-end API
 pnpm typecheck
+
+# Python SDK
+cd sdks/python && python -m venv .venv && .venv/bin/pip install -e ".[test]" && .venv/bin/python -m pytest
 ```
 
 ```bash
@@ -60,7 +63,7 @@ curl -s localhost:8080/v1/signups/evaluate \
   -d '{"email":"alice+trial2@gmail.com","ip":"203.0.113.42","user_agent":"Mozilla/5.0"}'
 ```
 
-Against real Postgres + Valkey: see `docker-compose.yml` and `.env.example`.
+Against real Postgres + Valkey, with the worker and dashboard: see `docker-compose.yml` and `.env.example`. The dashboard's end-to-end test needs no Docker: `pnpm --filter @trialguard/dashboard test`.
 
 | Path | What it is |
 |---|---|
@@ -70,9 +73,16 @@ Against real Postgres + Valkey: see `docker-compose.yml` and `.env.example`.
 | `packages/enrichment` | Open-data enrichment: disposable lists, MX, RDAP, IP ranges, MMDB, UA, timezone, fingerprint composite; `refresh-data` job |
 | `packages/db` | SQL migrations with RLS policies, Drizzle schema, tenant-scoped transactions, PGlite for tests |
 | `packages/sdk-browser` | `@trialguard/sdk`: the browser SDK (npm + CDN `trialguard.js` with the `tgq` async snippet), 21 KB gzipped |
-| `apps/api` | Fastify `/v1` API: evaluate, client tokens, feedback, deletion, settings, health. Includes a real-browser end-to-end test of the quickstart (uses an installed Chrome or Edge) |
+| `packages/sdk-node` | `@trialguard/node`: Node server SDK. No dependencies, fail-open `evaluate`, `setDeviceCookie` for Express/Fastify/Next.js/Fetch |
+| `sdks/python` | `trialguard`: Python server SDK, sync + async. Only dependency is `httpx`. `set_device_cookie` for Flask/Django/FastAPI |
+| `packages/core` | Shared server code: tenancy and key resolution, settings and plan gates, provisioning, queues, key-value store, KMS or local key provider |
+| `apps/api` | Fastify `/v1` API: evaluate, client tokens, feedback, deletion, settings, health. Real-browser test of the quickstart; both server SDKs tested against it |
+| `apps/worker` | BullMQ worker: reference-list refresh and S3 publish, RDAP domain age, retention purge. `pnpm --filter @trialguard/worker job <name>` runs one job without Valkey |
+| `apps/dashboard` | Next.js dashboard: overview, signups with the evidence track, one-click overrides, scoring, keys and data settings. Better Auth login. Real-browser end-to-end test |
+| `apps/docs` | Astro Starlight docs. Quickstart, reason codes and SDK pages are generated from their sources; the Scalar API reference is rendered from `api/openapi.yaml`, self-hosted |
+| `infra` | OpenTofu for AWS (VPC, RDS, Valkey, KMS, ECS Fargate, ALB, CloudFront with JA4, S3), plus one `Dockerfile` for the three images. See `infra/README.md` |
 
-**Built so far:** engine, linkage, crypto, enrichment, db, API (all MVP endpoints), browser SDK. **Not yet:** Node/Python server SDKs, background worker (BullMQ), dashboard, docs site, infrastructure (OpenTofu). See `docs/15-architecture.md` §15.16.
+**Built:** every MVP component in `docs/15-architecture.md`. What is unverified and what to build next: [docs/next-steps.md](docs/next-steps.md).
 
 ## Key principle
 

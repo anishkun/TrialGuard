@@ -290,3 +290,45 @@ describe('RdapClient', () => {
     expect(await rdap.lookup('acme.com')).toBeNull();
   });
 });
+
+describe('reference data via S3', () => {
+  /** An in-memory S3 that understands the two commands we use. */
+  function fakeS3() {
+    const objects = new Map<string, Uint8Array>();
+    return {
+      objects,
+      send: async (cmd: { constructor: { name: string }; input: { Key: string; Body?: Uint8Array | string } }) => {
+        if (cmd.constructor.name === 'PutObjectCommand') {
+          objects.set(cmd.input.Key, typeof cmd.input.Body === 'string' ? Buffer.from(cmd.input.Body) : cmd.input.Body!);
+          return {};
+        }
+        const body = objects.get(cmd.input.Key);
+        if (!body) throw Object.assign(new Error('missing'), { name: 'NoSuchKey' });
+        return { Body: { transformToByteArray: async () => body } };
+      },
+    };
+  }
+
+  it('the worker publishes, API tasks sync only what changed, and load it', async () => {
+    const { uploadReferenceData, syncReferenceFromS3 } = await import('../src/reference/s3.ts');
+    const s3 = fakeS3();
+    const worker = await mkdtemp(join(tmpdir(), 'tg-w-'));
+    const api = await mkdtemp(join(tmpdir(), 'tg-a-'));
+    await writeFile(join(worker, 'disposable-domains.txt'), 'tempmail.io\n');
+    await writeFile(join(worker, 'tor-exits.txt'), '185.220.101.1\n');
+    await writeFile(join(worker, 'manifest.json'), JSON.stringify({ 'disposable-domains.txt': { updatedAt: 'T1', count: 1, sources: [] }, 'tor-exits.txt': { updatedAt: 'T1', count: 1, sources: [] } }));
+
+    expect(await uploadReferenceData(worker, 'bucket', 'reference/', s3 as never)).toEqual(['disposable-domains.txt', 'tor-exits.txt']);
+    expect(await syncReferenceFromS3(api, 'bucket', 'reference/', s3 as never)).toEqual(['disposable-domains.txt', 'tor-exits.txt']);
+    expect(await syncReferenceFromS3(api, 'bucket', 'reference/', s3 as never)).toEqual([]); // nothing changed
+
+    const ref = await loadReferenceData(api);
+    expect(ref.email.classify('tempmail.io').disposable).toBe(true);
+    expect((await ref.ip.lookup('185.220.101.1')).tor).toBe(true);
+  });
+
+  it('an empty bucket syncs nothing', async () => {
+    const { syncReferenceFromS3 } = await import('../src/reference/s3.ts');
+    expect(await syncReferenceFromS3(await mkdtemp(join(tmpdir(), 'tg-a-')), 'bucket', 'reference/', fakeS3() as never)).toEqual([]);
+  });
+});

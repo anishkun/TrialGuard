@@ -182,6 +182,7 @@ describe('tenant settings', () => {
       settings: { pointOverrides: { DEVICE_SDK_ABSENT: 0 } },
     });
     expect(result.score).toBe(0);
+    expect(result.reasons).toEqual([]); // switched off, not shown as a zero-point reason
   });
 
   it('velocity thresholds are per tenant', () => {
@@ -242,5 +243,16 @@ describe('ruleset versions (NFR-6.2)', () => {
   it('rejects unknown versions', () => {
     expect(() => rulesetByVersion('../../etc/passwd')).toThrow();
     expect(() => rulesetByVersion('2020-01-01.1')).toThrow();
+  });
+});
+
+describe('embedded rulesets', () => {
+  it('match ruleset/*.yaml exactly (run `pnpm embed-rulesets` after editing a ruleset)', async () => {
+    const { readdirSync } = await import('node:fs');
+    const { RULESET_SOURCES } = await import('../src/rulesets.generated.ts');
+    const dir = new URL('../ruleset/', import.meta.url);
+    const files = readdirSync(dir).filter((f) => f.endsWith('.yaml'));
+    expect(Object.keys(RULESET_SOURCES).sort()).toEqual(files.map((f) => f.replace(/\.yaml$/, '')).sort());
+    for (const f of files) expect(RULESET_SOURCES[f.replace(/\.yaml$/, '')]).toBe(readFileSync(new URL(f, dir), 'utf8'));
   });
 });

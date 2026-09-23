@@ -1,0 +1,64 @@
+name: deploy
+# Manual production deploy (infra/README.md, steps 3–6). Needs repository variables
+# AWS_ROLE_ARN (OIDC-assumable deploy role), AWS_REGION, DOMAIN, and the state backend in
+# TOFU_BACKEND_BUCKET. Not run from pull requests.
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: deploy-prod
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.12.6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push images
+        run: |
+          for s in api worker dashboard; do
+            repo="${{ steps.ecr.outputs.registry }}/trialguard-prod-$s"
+            docker build --target "$s" -t "$repo:${{ github.sha }}" .
+            docker push "$repo:${{ github.sha }}"
+          done
+      - name: Apply infrastructure
+        working-directory: infra/envs/prod
+        run: |
+          tofu init -input=false -backend-config="bucket=${{ vars.TOFU_BACKEND_BUCKET }}" -backend-config="key=trialguard/prod.tfstate" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="use_lockfile=true"
+          tofu apply -input=false -auto-approve -var domain=${{ vars.DOMAIN }} -var image_tag=${{ github.sha }}
+          tofu output -json > /tmp/outputs.json
+      - name: Migrate
+        run: |
+          o=/tmp/outputs.json
+          task=$(aws ecs run-task --cluster "$(jq -r .cluster.value $o)" --task-definition "$(jq -r .migrate_task_definition.value $o)" --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[$(jq -r '.service_subnets.value|join(",")' $o)],securityGroups=[$(jq -r .service_security_group.value $o)]}" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$(jq -r .cluster.value $o)" --tasks "$task"
+          code=$(aws ecs describe-tasks --cluster "$(jq -r .cluster.value $o)" --tasks "$task" --query 'tasks[0].containers[0].exitCode' --output text)
+          test "$code" = "0"
+      - name: Publish SDK and docs
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @trialguard/sdk build
+          pnpm --filter @trialguard/docs build
+          o=/tmp/outputs.json
+          aws s3 cp packages/sdk-browser/dist/trialguard.js "s3://$(jq -r .static_buckets.value.js $o)/v1/trialguard.js" --cache-control "public, max-age=300"
+          aws s3 sync apps/docs/dist "s3://$(jq -r .static_buckets.value.docs $o)" --delete
+          for d in $(jq -r '.static_distribution_ids.value[]' $o); do aws cloudfront create-invalidation --distribution-id "$d" --paths '/*' >/dev/null; done

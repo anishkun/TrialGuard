@@ -23,6 +23,11 @@ export interface RdapOptions {
   timeoutMs?: number;
   /** Background lookups in flight at once (registries rate-limit aggressively). */
   concurrency?: number;
+  /**
+   * Hand cache misses to someone else instead of looking them up in this process — the API
+   * passes a function that enqueues a job for the worker. Default: in-process queue.
+   */
+  schedule?: (registrable: string) => void;
 }
 
 export class RdapClient {
@@ -52,7 +57,13 @@ export class RdapClient {
     if (!reg) return null;
     const hit = await this.opts.cache.get<CachedAge>(`rdap:${reg}`);
     if (hit === undefined) {
-      this.schedule(reg);
+      if (this.opts.schedule) {
+        try {
+          this.opts.schedule(reg);
+        } catch {
+          // Scheduling is best-effort; the next signup from this domain tries again.
+        }
+      } else this.schedule(reg);
       return undefined;
     }
     if (!hit.registered) return null;

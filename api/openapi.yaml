@@ -793,6 +793,17 @@ components:
           items: { type: string, description: CIDR notation }
         velocity:
           $ref: '#/components/schemas/VelocitySettings'
+        per_trial_cost:
+          type: number
+          minimum: 0
+          default: 20
+          description: What one free trial costs you, in your currency. Used only for the dashboard's "estimated trial cost avoided".
+        sdk_absent_neutral:
+          type: boolean
+          default: false
+          description: |
+            Score a missing browser SDK as 0 instead of +10 (`DEVICE_SDK_ABSENT`). Turn on if you
+            intentionally run server-only or gate the SDK on consent.
 
     VelocitySettings:
       type: object
@@ -830,6 +841,8 @@ components:
         allowlist_email_domains: { type: array, items: { type: string } }
         allowlist_ip_ranges: { type: array, items: { type: string } }
         velocity: { $ref: '#/components/schemas/VelocitySettings' }
+        per_trial_cost: { type: number, minimum: 0 }
+        sdk_absent_neutral: { type: boolean }
 
     Error:
       type: object

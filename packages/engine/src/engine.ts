@@ -54,7 +54,12 @@ export function evaluate(input: EvaluateInput): EngineResult {
     velocity: { ...ruleset.velocity_defaults, ...settings.velocity },
   };
   const reasons = RULE_GROUPS.flatMap((group) => group(ctx)).filter(
-    (r) => (INFORMATIONAL_CODES as readonly string[]).includes(r.code) || hasRule(ruleset, r.code as ScoredCode),
+    (r) =>
+      // A rule this ruleset version does not have never fires (re-scoring history).
+      ((INFORMATIONAL_CODES as readonly string[]).includes(r.code) || hasRule(ruleset, r.code as ScoredCode)) &&
+      // A tenant that set a rule's weight to 0 switched it off: it is not a reason any more.
+      // (Rules that are 0 by design, like a fingerprint counted once as the device, still show.)
+      settings.pointOverrides?.[r.code] !== 0,
   );
 
   const sums = new Map<Category, number>();

@@ -1,0 +1,20 @@
+---
+import { ScalarComponent } from '@scalar/astro';
+---
+<!--
+  API reference rendered from api/openapi.yaml (copied to /openapi.yaml at build).
+  Self-hosted Scalar bundle, default fonts off: the docs make no third-party requests.
+  "Try it" is hidden on purpose: evaluate takes a secret key and belongs on your server.
+-->
+<ScalarComponent
+  configuration={{
+    url: '/openapi.yaml',
+    cdn: '/scalar/standalone.js',
+    pageTitle: 'API reference · TrialGuard',
+    withDefaultFonts: false,
+    hideTestRequestButton: true,
+    hideClientButton: true,
+    theme: 'default',
+    metaData: { title: 'API reference · TrialGuard' },
+  }}
+/>

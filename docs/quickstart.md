@@ -203,7 +203,7 @@ Note `shadow_mode: true` — `action` is `allow` but `recommended_action` shows 
 
 ### Fail open
 
-The SDKs default to a **1-second timeout** and return `{ action: 'allow', score: null, failedOpen: true }` if TrialGuard can't be reached. Your signups never depend on our uptime. Override with `timeoutMs` if you want.
+The SDKs default to a **1-second timeout**, which includes one automatic retry. If TrialGuard can't be reached they return `{ action: 'allow', score: null, failedOpen: true }` (Python: `failed_open=True`), with the cause in `error`. Pass `onError` / `on_error` to log these. Your signups never depend on our uptime. Override with `timeoutMs` if you want.
 
 ## Step 3 — Close the loop
 

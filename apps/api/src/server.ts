@@ -7,16 +7,28 @@ import { connectPostgres, type Db } from '@trialguard/db';
 import { DnsMxResolver, LayeredIpIntel, loadReferenceData, RdapClient, type ReferenceData } from '@trialguard/enrichment';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
-import { KvCache, MemoryKv, ValkeyKv, type Kv } from './kv.ts';
-import { provisionOrganisation } from './provision.ts';
-import { Tenancy } from './tenancy.ts';
+import { Queue } from 'bullmq';
+import {
+  type Kv,
+  keyProviderFromEnv,
+  KvCache,
+  MemoryKv,
+  provisionOrganisation,
+  QUEUES,
+  queueConnection,
+  rdapScheduler,
+  type RdapJob,
+  Tenancy,
+  ValkeyKv,
+} from '@trialguard/core';
 
 const config = loadConfig();
 const log = (msg: string) => console.log(`[trialguard] ${msg}`);
 
 // --- Key-encryption key --------------------------------------------------------------------
 async function keyProvider(): Promise<KeyProvider> {
-  if (config.TG_MASTER_KEY) return new LocalKeyProvider(Buffer.from(config.TG_MASTER_KEY, 'base64'));
+  const configured = await keyProviderFromEnv();
+  if (configured) return configured;
   // Dev only (production is rejected by config): keep a generated key next to the PGlite data so
   // wrapped tenant secrets survive restarts.
   if (!config.PGLITE_DIR) return new LocalKeyProvider(randomBytes(32));
@@ -50,10 +62,19 @@ async function database(kms: KeyProvider): Promise<{ db: Db; close: () => Promis
 }
 
 // --- Reference data, hot-reloaded without downtime (NFR-6.4) --------------------------------
+// In production the worker publishes to S3 and every task syncs from it (§15.2).
+async function syncReference(): Promise<void> {
+  if (!config.TG_REFERENCE_BUCKET) return;
+  const { syncReferenceFromS3 } = await import('@trialguard/enrichment/s3');
+  const changed = await syncReferenceFromS3(resolve(config.TG_DATA_DIR), config.TG_REFERENCE_BUCKET);
+  if (changed.length) log(`reference data synced from S3: ${changed.join(', ')}`);
+}
+await syncReference().catch((err) => console.error('[trialguard] initial reference sync failed; using local copy', err));
 let reference: ReferenceData = await loadReferenceData(resolve(config.TG_DATA_DIR));
 log(`reference data: ${JSON.stringify(reference.counts)}${reference.stale.length ? ` — stale/missing: ${reference.stale.join(', ')} (run tg-refresh-data)` : ''}`);
 const reload = setInterval(async () => {
   try {
+    await syncReference();
     const next = await loadReferenceData(resolve(config.TG_DATA_DIR));
     if (JSON.stringify(next.manifest) !== JSON.stringify(reference.manifest)) {
       reference = next;
@@ -79,8 +100,11 @@ const app = await buildApp({
   // The paid VPN/proxy vendor (§9.1 bake-off) plugs in as the second argument.
   ipIntel: () => new LayeredIpIntel(reference.ip, null, cache),
   mx: new DnsMxResolver(cache),
-  // In-process background lookups for now; moves to the BullMQ worker with the rest of §15.10.
-  domainAge: new RdapClient({ cache }),
+  // With Valkey, RDAP misses go to the worker's queue; without it (dev), they run in-process.
+  domainAge: new RdapClient({
+    cache,
+    ...(config.VALKEY_URL && { schedule: rdapScheduler(new Queue<RdapJob>(QUEUES.rdap, { connection: queueConnection(config.VALKEY_URL) })) }),
+  }),
   trustProxy: config.TRUST_PROXY,
   logger: {
     level: config.LOG_LEVEL,

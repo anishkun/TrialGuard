@@ -5,7 +5,8 @@
   "description": "Signal enrichment over open data: email lists, MX, IP ranges, MMDB, UA, timezone, fingerprint composite",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./s3": "./src/reference/s3.ts"
   },
   "bin": {
     "tg-refresh-data": "./src/cli/refresh.ts"
@@ -16,6 +17,7 @@
     "refresh-data": "tsx src/cli/refresh.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1138.0",
     "@trialguard/linkage": "workspace:*",
     "countries-and-timezones": "^3.10.0",
     "ipaddr.js": "^2.5.0",

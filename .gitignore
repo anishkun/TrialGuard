@@ -8,3 +8,7 @@ coverage/
 !.env.example
 data/
 .local/
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/

@@ -373,6 +373,14 @@ describe('settings', () => {
     expect(bad.statusCode).toBe(400);
   });
 
+  it('sdk_absent_neutral makes a missing SDK score 0 (server-only tenants)', async () => {
+    await h.app.inject({ method: 'PATCH', url: '/v1/settings', headers: secret(), payload: { sdk_absent_neutral: true } });
+    const { body } = await evaluate({ email: 'server.only@gmail.com' });
+    expect(codes(body)).not.toHaveProperty('DEVICE_SDK_ABSENT');
+    await h.app.inject({ method: 'PATCH', url: '/v1/settings', headers: secret(), payload: { sdk_absent_neutral: false } });
+    expect(codes((await evaluate({ email: 'server.only2@gmail.com' })).body)).toHaveProperty('DEVICE_SDK_ABSENT', 10);
+  });
+
   it('IP allow-list zeroes network rules for the office range', async () => {
     await h.app.inject({ method: 'PATCH', url: '/v1/settings', headers: secret(), payload: { allowlist_ip_ranges: ['185.220.101.0/24'] } });
     const { body } = await evaluate({ email: 'qa@gmail.com', ip: '185.220.101.1' });

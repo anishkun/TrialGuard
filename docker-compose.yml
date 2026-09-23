@@ -1,10 +1,17 @@
 # Local infrastructure matching production shape (docs/15-architecture.md §15.10).
-# Not required for development — without DATABASE_URL / VALKEY_URL the API runs on PGlite and an
-# in-process store. Use this to test against real Postgres + Valkey.
+# The API alone runs without it (PGlite + in-process store). The dashboard and worker need it,
+# because they share a database and queues with the API.
 #
 #   docker compose up -d
-#   DATABASE_OWNER_URL=postgres://postgres:dev@localhost:5432/trialguard pnpm --filter @trialguard/db migrate
+#   # schema + login roles (tg_api, tg_worker, tg_dashboard), password "dev":
+#   DATABASE_OWNER_URL=postgres://postgres:dev@localhost:5432/trialguard \
+#     TG_API_DB_PASSWORD=dev TG_WORKER_DB_PASSWORD=dev TG_DASHBOARD_DB_PASSWORD=dev \
+#     pnpm --filter @trialguard/db migrate
+#   # then, with TG_MASTER_KEY set to the same value everywhere (see .env.example):
 #   DATABASE_URL=postgres://tg_api:dev@localhost:5432/trialguard VALKEY_URL=redis://localhost:6379 pnpm --filter @trialguard/api dev
+#   DATABASE_URL=postgres://tg_worker:dev@localhost:5432/trialguard VALKEY_URL=redis://localhost:6379 pnpm --filter @trialguard/worker start
+#   DATABASE_URL=postgres://tg_dashboard:dev@localhost:5432/trialguard BETTER_AUTH_SECRET=<32+ chars> \
+#     BETTER_AUTH_URL=http://localhost:3000 TG_PUBLIC_API_BASE=http://localhost:8080 pnpm --filter @trialguard/dashboard dev
 services:
   postgres:
     image: postgres:16-alpine
@@ -14,7 +21,6 @@ services:
     ports: ["5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./infra/dev/postgres-init.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s

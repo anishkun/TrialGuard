@@ -5,8 +5,7 @@
  */
 import { LocalKeyProvider } from '@trialguard/crypto';
 import { connectPostgres } from '@trialguard/db';
-import { provisionOrganisation } from '../provision.ts';
-import { PLAN_FEATURES, type Plan } from '../settings.ts';
+import { PLAN_FEATURES, provisionOrganisation, type Plan } from '@trialguard/core';
 
 const [name, plan = 'free'] = process.argv.slice(2);
 const url = process.env.DATABASE_OWNER_URL;

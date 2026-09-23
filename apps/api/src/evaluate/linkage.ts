@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { IdentifierKind, Link, SignupStatus } from '@trialguard/engine';
 import type { StoredIdentifier } from '@trialguard/linkage';
 import type { TenantTx } from '@trialguard/db';
-import { rowsOf } from '../tenancy.ts';
+import { rowsOf } from '@trialguard/core';
 
 export interface LinkedSignup {
   signupId: string;

@@ -39,6 +39,10 @@ export const SettingsSchema = z.object({
   allowlist_email_domains: z.array(domain).max(500).default([]),
   allowlist_ip_ranges: z.array(cidr).max(500).default([]),
   velocity: velocity.default(defaultRuleset.velocity_defaults),
+  /** Used only for the dashboard's "estimated trial cost avoided" (docs/10 Screen 1). */
+  per_trial_cost: z.number().min(0).max(100_000).default(20),
+  /** Treat a missing browser SDK as neutral: DEVICE_SDK_ABSENT scores 0 (server-only or consent-gated). */
+  sdk_absent_neutral: z.boolean().default(false),
 });
 
 export type TenantSettings = z.infer<typeof SettingsSchema>;
@@ -52,6 +56,8 @@ export const SettingsPatchSchema = z
     allowlist_email_domains: z.array(domain).max(500),
     allowlist_ip_ranges: z.array(cidr).max(500),
     velocity: velocity.partial(),
+    per_trial_cost: z.number().min(0).max(100_000),
+    sdk_absent_neutral: z.boolean(),
   })
   .partial()
   .strict();

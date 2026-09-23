@@ -62,7 +62,7 @@ describe('schema and migrations', () => {
   });
 
   it('is idempotent: a second migrate run applies nothing', async () => {
-    const { migrate } = await import('../src/client.ts');
+    const { migrate } = await import('../src/migrate.ts');
     const ran = await asOwner(owner, () =>
       migrate(
         (t) => owner.exec(t),

@@ -18,18 +18,37 @@ const Env = z
     VALKEY_URL: z.string().optional(),
     /** Reference data directory written by `tg-refresh-data`. */
     TG_DATA_DIR: z.string().default('data'),
-    /** Base64 32-byte key-encryption key (dev / self-hosted). Production uses KMS. */
+    /** AWS KMS key id / alias for tenant data keys (production). */
+    TG_KMS_KEY_ID: z.string().optional(),
+    /** Base64 32-byte key-encryption key (dev / self-hosted), used when TG_KMS_KEY_ID is unset. */
     TG_MASTER_KEY: z.string().optional(),
+    /**
+     * How many proxy hops to trust for the client IP (used by /v1/client-tokens). Production is
+     * CloudFront then the load balancer: 2. Never `true` behind a CDN — trusting every
+     * X-Forwarded-For entry would let a client forge the IP its token is bound to.
+     */
     TRUST_PROXY: z
-      .enum(['true', 'false'])
+      .string()
       .default('false')
-      .transform((v) => v === 'true'),
+      .transform((v, ctx) => {
+        if (v === 'false' || v === '0') return false;
+        if (v === 'true') return true;
+        const n = Number(v);
+        if (Number.isInteger(n) && n > 0 && n < 10) return n;
+        ctx.addIssue({ code: 'custom', message: 'TRUST_PROXY must be false, true or a hop count' });
+        return z.NEVER;
+      }),
     REFERENCE_RELOAD_SECONDS: z.coerce.number().int().min(30).default(300),
+    /** S3 bucket the worker publishes reference data to; API tasks sync from it. Unset → local dir only. */
+    TG_REFERENCE_BUCKET: z.string().optional(),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
-    for (const key of ['DATABASE_URL', 'VALKEY_URL', 'TG_MASTER_KEY'] as const) {
+    for (const key of ['DATABASE_URL', 'VALKEY_URL'] as const) {
       if (!env[key]) ctx.addIssue({ code: 'custom', path: [key], message: `${key} is required in production` });
+    }
+    if (!env.TG_KMS_KEY_ID && !env.TG_MASTER_KEY) {
+      ctx.addIssue({ code: 'custom', path: ['TG_KMS_KEY_ID'], message: 'TG_KMS_KEY_ID (or TG_MASTER_KEY) is required in production' });
     }
   });
 

@@ -28,6 +28,7 @@ export const tenants = pgTable('tenants', {
   settings: jsonb('settings').$type<Record<string, unknown>>().notNull().default({}),
   evaluationsThisPeriod: integer('evaluations_this_period').notNull().default(0),
   periodResetAt: ts('period_reset_at').notNull(),
+  tokenSecretRotatedAt: ts('token_secret_rotated_at'),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
@@ -37,7 +38,10 @@ export const apiKeys = pgTable('api_keys', {
   kind: text('kind', { enum: ['secret', 'publishable'] }).notNull(),
   sha256: text('sha256').notNull().unique(),
   last4: text('last4').notNull(),
+  /** Full key for publishable keys (public by design); null for secret keys. */
+  display: text('display'),
   createdAt: ts('created_at').notNull().defaultNow(),
+  /** Revoked from this instant; may be in the future (grace period after a roll). */
   revokedAt: ts('revoked_at'),
 });
 
@@ -102,4 +106,76 @@ export const securityEvents = pgTable('security_events', {
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
-export const schema = { organisations, tenants, apiKeys, signups, signupIdentifiers, feedback, securityEvents };
+// --- Dashboard login (Better Auth's model, mapped onto our table names) ---------------------------
+
+export const authUsers = pgTable('auth_users', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull().unique(),
+  emailVerified: boolean('email_verified').notNull().default(false),
+  image: text('image'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const authSessions = pgTable('auth_sessions', {
+  id: text('id').primaryKey(),
+  expiresAt: ts('expires_at').notNull(),
+  token: text('token').notNull().unique(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  userId: text('user_id').notNull(),
+});
+
+export const authAccounts = pgTable('auth_accounts', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull(),
+  providerId: text('provider_id').notNull(),
+  userId: text('user_id').notNull(),
+  accessToken: text('access_token'),
+  refreshToken: text('refresh_token'),
+  idToken: text('id_token'),
+  accessTokenExpiresAt: ts('access_token_expires_at'),
+  refreshTokenExpiresAt: ts('refresh_token_expires_at'),
+  scope: text('scope'),
+  password: text('password'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const authVerifications = pgTable('auth_verifications', {
+  id: text('id').primaryKey(),
+  identifier: text('identifier').notNull(),
+  value: text('value').notNull(),
+  expiresAt: ts('expires_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const orgMembers = pgTable(
+  'org_members',
+  {
+    orgId: text('org_id').notNull(),
+    userId: text('user_id').notNull(),
+    role: text('role', { enum: ['owner', 'admin', 'member'] }).notNull().default('owner'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.userId] })],
+);
+
+export const schema = {
+  organisations,
+  tenants,
+  apiKeys,
+  signups,
+  signupIdentifiers,
+  feedback,
+  securityEvents,
+  authUsers,
+  authSessions,
+  authAccounts,
+  authVerifications,
+  orgMembers,
+};
