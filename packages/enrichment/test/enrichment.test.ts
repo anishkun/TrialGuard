@@ -45,11 +45,13 @@ describe('IpRangeSet', () => {
     expect(IpRangeSet.from(['10.1.2.3/16']).has('10.1.200.1')).toBe(true);
   });
 
-  it('is fast on large sets', () => {
+  // Guards against an accidental linear scan (≈ 5·10⁸ comparisons, i.e. seconds), not a benchmark:
+  // binary search does this in tens of ms locally, and shared CI runners are several times slower.
+  it('is fast on large sets (binary search, not a scan)', () => {
     const big = IpRangeSet.from(Array.from({ length: 50_000 }, (_, i) => `${(i >> 8) & 255}.${i & 255}.${i % 7}.0/24`));
     const start = performance.now();
     for (let i = 0; i < 10_000; i++) big.has(`${i & 255}.${(i >> 3) & 255}.3.9`);
-    expect(performance.now() - start).toBeLessThan(200);
+    expect(performance.now() - start).toBeLessThan(1500);
   });
 });
 
