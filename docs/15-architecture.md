@@ -431,7 +431,19 @@ Rule: before any dependency is added, CI runs a licence check (**license-checker
 
 ## 15.16 Build log and deviations from this plan
 
-Kept current as the build proceeds. **Status, 24 September 2026:** every component of this plan is built. That covers the engine, enrichment, database, API, worker, browser SDK, the Node and Python SDKs, the dashboard, the docs site and the OpenTofu infrastructure. There are 247 tests: 10 run in a real browser, 4 drive both server SDKs against the live API, and 1 runs BullMQ against Valkey in CI. Not yet built: Stripe billing, the Free-tier quota, the OpenTelemetry export, and a staging environment.
+Kept current as the build proceeds. **Status, 25 September 2026:** every component of this plan is built. That covers:
+- the engine, enrichment, database, API and worker;
+- the browser SDK and the Node and Python SDKs;
+- the dashboard and the docs site;
+- the OpenTofu infrastructure, with staging and production;
+- Stripe billing, the Free-tier quota and the OpenTelemetry export.
+
+There are 290 tests (272 JavaScript, 18 Python):
+- 14 run in a real browser;
+- 4 drive both server SDKs against the live API;
+- 4 need a real Valkey and run in CI.
+
+The whole stack has also run once against real Postgres and Valkey, and each Docker image has been started, not only built.
 
 | Planned | Built instead | Why |
 |---|---|---|
@@ -468,16 +480,25 @@ Kept current as the build proceeds. **Status, 24 September 2026:** every compone
 | — | Better Auth and Scalar configured with **telemetry off, self-hosted assets, default fonts off** | Same rule as the SDK: nothing we serve makes third-party requests. The docs site test enforces it |
 | — | `AwsKmsKeyProvider` with a fixed **encryption context**; IAM grants are conditioned on it | A wrapped key copied out of the database is useless without that context, and every unwrap is attributable in CloudTrail |
 | — | `LINK_COUNT_3PLUS` fires at **≥ 2 prior** expired/abuse signups (this is the 3rd) | The §7.2 wording (≥ 3 prior) contradicted scenario S9 ("3rd round"); resolved in favour of the scenario |
+| — | Free-tier quota is a **per-tenant Valkey counter per UTC month**; test and live each have 2,000; over it, `score: null` plus `quota_exceeded: true` in the body as well as the `TrialGuard-Warning` header | Billing stays off the hot path (§15.9). Separate test/live caps stop a test key being used as an unmetered live key. The body field lets the SDKs expose it without reading headers |
+| Usage metered from `usage_periods` | **`usage_daily`** (tenant, UTC day), written in the evaluation transaction; the worker sends each completed day as one Stripe meter event, idempotent on tenant and day | Per-day rows make reporting restartable and deduplicable, and bound how late a day is reported |
+| Stripe plan changes in both directions | Checkout (Free → paid), in-place **upgrade** Starter → Growth, and the Customer Portal; **downgrades are not self-serve yet** | §11.4 wants downgrades at period end, which needs a subscription schedule. Customers cancel in the portal or write to support until then |
+| — | Webhooks **re-read the subscription** and apply its current state; a superseded subscription is ignored | Stripe delivers late, twice and out of order; this makes every replay harmless |
+| OpenTelemetry auto-instrumentation | **Manual spans** per enrichment step, plus metrics through the OTel API (a no-op until an exporter is configured) | Auto-instrumenting ESM needs a loader hook, and postgres.js has no instrumentation. The spans that matter are the enrichment steps |
+| GlitchTip or Sentry, open | **Sentry SDK** behind `SENTRY_DSN`, which GlitchTip also speaks; Sentry v11's data collection turned off category by category, and `beforeSend` scrubs emails, IPs, keys, bodies, headers and source context | The choice of service stays open. Checked against a real envelope: v11 collects user info, headers, bodies and frame context by default |
+| — | Rate limits in **Valkey** when configured | Per-process limits let each API task allow the full limit |
+| `envs/prod` as the root module | **`modules/stack`**, called by `envs/prod` and `envs/staging` with their own sizes and state | Staging is the same system at the smallest sizes; nothing is duplicated |
+| — | WAF on `api.` has **only the known-bad-inputs group** | Signups from Tor, VPN and bad-reputation addresses must reach the API to be scored; body rules could break signup flows on customer metadata |
+| — | Production deploys **promote** the images staging ran for the commit; they never build | Production only gets bytes that ran in staging first |
+| — | API and worker images run **from their app directory** | `node --import tsx` resolves tsx from the working directory, and pnpm installs it only per app; the images built but could not start. CI now starts each image |
 
 **Measured:** 200 sequential evaluations against the real server with the live reference data (76k disposable domains, 35k datacenter ranges): p50 6.9 ms, p95 10.3 ms. That is with PGlite in-process, so a networked Postgres adds its round-trips; the budget is 300 ms.
 
-**Known gaps to close before design partners:**
-- Free-tier quota: `quota_exceeded` behaviour (§11.2).
-- IPinfo Lite token, for ASN, country and `IP_GEO_TZ_MISMATCH`.
+**Known gaps to close before design partners** (details in [next-steps.md](next-steps.md)):
+- A first `tofu apply` of staging, then production.
+- The IPinfo Lite token, for ASN, country and `IP_GEO_TZ_MISMATCH`.
 - The paid VPN vendor bake-off.
-- Rate-limit state is per process until it is pointed at Valkey.
-- A retention purge job.
-- An AWS KMS `KeyProvider`.
+- Email verification on dashboard sign-up, once a transactional-email provider is chosen.
 
 ## 15.17 Sources
 

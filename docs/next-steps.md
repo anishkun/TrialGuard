@@ -1,74 +1,66 @@
 # Next steps
 
-Status of the build and what to pick up next. Updated 24 September 2026, after the worker, dashboard, docs site and infrastructure landed. Design decisions and deviations are logged in [15-architecture.md §15.16](15-architecture.md).
+Status of the build and what to pick up next. Updated 25 September 2026, after billing, the Free-tier quota, observability, staging, the WAF and the dashboard follow-ups landed. Design decisions and deviations are logged in [15-architecture.md §15.16](15-architecture.md).
 
 ## Built and verified
 
-Everything below is covered by tests that pass locally: 247 tests (230 JavaScript, 17 Python). 10 of them run in a real browser.
+290 tests pass locally (272 JavaScript, 18 Python). 14 of them run in a real browser, and 4 need a real Valkey (they run in CI).
 
 | Area | Where | How it is verified |
 |---|---|---|
 | Risk engine, rulesets | `packages/engine` | §7.3 scenarios as fixtures, versioned rulesets, drift test for embedded YAML |
 | Enrichment | `packages/enrichment` | Unit tests plus a live run against the real upstream lists |
-| Database, RLS, roles | `packages/db`, migrations 0001–0002 | Cross-tenant read, write and delete denied under PGlite with real Postgres semantics |
+| Database, RLS, roles | `packages/db`, migrations 0001–0004 | Cross-tenant read, write and delete denied under PGlite; a run against real Postgres (below) |
 | API | `apps/api` | End-to-end tests, a real-browser quickstart run, both server SDKs run against it |
+| Free-tier quota | `apps/api/src/evaluate/quota.ts` | Cap, reset at the UTC month, test/live separation, dry runs, paid plans uncapped |
+| Rate limits across tasks | `apps/api` | Two API instances sharing one Valkey share one limit (CI) |
 | Browser SDK | `packages/sdk-browser` | Unit tests, a real Chrome run, a bundle-size budget (21 KB gzipped) |
 | Node and Python SDKs | `packages/sdk-node`, `sdks/python` | Unit tests, contract tests against `api/openapi.yaml`, live API tests |
-| Worker | `apps/worker` | Every job tested against PGlite and fake upstreams |
-| Dashboard | `apps/dashboard` | Data-layer tests, plus a 7-step real-browser journey that includes cross-organisation isolation |
+| Worker | `apps/worker` | Every job tested against PGlite and fake upstreams; BullMQ against real Valkey (CI) |
+| Billing | `apps/dashboard/lib/billing.ts`, `report-usage` job | Checkout, portal, upgrade, webhook signature, out-of-order and superseded events, meter reporting, against an in-memory Stripe |
+| Telemetry | `packages/telemetry` | Metrics per step in-process; a real OTLP export and a real Sentry envelope, checked for PII |
+| Dashboard | `apps/dashboard` | Data-layer tests, plus an 11-step real-browser journey: onboarding checklist, CSV export, security events, billing page, cross-organisation isolation |
 | Docs site | `apps/docs` | Build test: every page present, every reason code documented, no third-party requests |
-| Infrastructure | `infra/` | `tofu fmt` and `tofu validate` (OpenTofu 1.12.6, AWS provider 6.x) |
+| Infrastructure | `infra/` | `tofu fmt` and `tofu validate` for staging and production (OpenTofu 1.12.6, AWS provider 6.x) |
 
-## Unverified: check first next session
+Verified on 25 September, and no longer open:
+- **Real Postgres and Valkey.** With `docker compose`, the stack ran against real Postgres and Valkey:
+  - migrations and login roles;
+  - API, worker and dashboard on `postgres.js`, as `tg_api`, `tg_worker` and `tg_dashboard`;
+  - 60 concurrent evaluations across two tenants with no cross-tenant reads, deletion, the purge job;
+  - dashboard sign-up in Chrome.
+- **Docker images.** All three images start and serve against compose. The API and worker images used to build but crash on start (tsx resolution). CI now starts each image instead of only building it.
+- **BullMQ against real Valkey.** The test was silently skipped in CI (Turbo dropped `VALKEY_URL`); it now runs.
+- **Python 3.9.** CI's matrix passes on 3.9 and 3.13.
 
-These were written but could not be exercised on the development machine.
+## Unverified: needs an AWS account or a Mac
 
-1. **Docker images.** Docker Desktop was not running, so `docker build --target api|worker|dashboard` has never run locally. CI's `images` job builds them; check its result on PR #1. Points most likely to break:
-   - the `pnpm install --filter` subsets;
-   - `tsx` resolving workspace TypeScript inside the image;
-   - the dashboard's standalone output paths.
-2. **BullMQ against real Valkey.** `apps/worker/test/worker.test.ts` includes an end-to-end queue test that is skipped without `VALKEY_URL`. CI runs it with a Valkey service container. Confirm it passes. Locally: `docker compose up -d` and `VALKEY_URL=redis://localhost:6379 pnpm --filter @trialguard/worker test`.
-3. **Real Postgres.** Every database test uses PGlite. Run the full stack once against `docker compose` Postgres:
-   - migrate, with the login-role creation;
-   - API, worker and dashboard on `postgres.js`;
-   - `SET LOCAL` under a real connection pool.
-4. **AWS.** The infrastructure has passed validation but has never been applied. First `tofu apply` in a sandbox account:
+1. **AWS.** Staging and production pass validation but have never been applied. Apply staging first (infra/README.md). Things to check:
    - ACM validation;
    - the CloudFront to ALB `origin-*` hostnames;
-   - that the `CloudFront-Viewer-JA4-Fingerprint` header actually reaches the API;
+   - that `CloudFront-Viewer-JA4-Fingerprint` reaches the API;
    - ECS secrets with `:username::` JSON keys;
-   - the migrate task creating roles on RDS (`rds.force_ssl=1`).
-5. **Deploy workflow.** `.github/workflows/deploy.yml` has never run. It needs an OIDC deploy role and the repository variables `AWS_ROLE_ARN`, `AWS_REGION`, `DOMAIN` and `TOFU_BACKEND_BUCKET`.
-6. **Safari and WebKit.** The Safari 7-day storage case is simulated in Chrome by wiping script storage. It has not been tested in WebKit itself; that needs a Playwright WebKit download or a Mac.
-7. **Python 3.9.** Tested locally on 3.12. CI's `python-sdk` job runs 3.9 and 3.13.
+   - the migrate task creating roles on RDS (`rds.force_ssl=1`);
+   - the WAF rules not blocking the SDK or the dashboard;
+   - that the alarms arrive.
+2. **Deploy workflow.** `.github/workflows/deploy.yml` has never run. It needs an OIDC deploy role and the GitHub environments `staging` and `production` with the variables listed in its header. Production refuses to deploy a commit that staging has not run.
+3. **Stripe for real.** Tested against an in-memory Stripe and Stripe's own signature code. Set up test mode as in infra/README.md "Billing" and run a checkout, an upgrade, a cancellation and a day of metered usage in staging.
+4. **Safari and WebKit.** The 7-day storage case is simulated in Chrome. It needs a Playwright WebKit download or a Mac.
 
 ## Still to build
 
-In rough priority order for design partners:
-
-1. **Free-tier quota** (§11.2). Over 2,000 evaluations a month, return `allow` with a `quota_exceeded` warning header, never a 4xx. The counter already exists (`tenants.evaluations_this_period`); the API contract needs a nullable `score` or a separate field.
-2. **Billing** (§15.9). Stripe Checkout and Customer Portal, usage meters reported by the worker, and plan changes from webhooks updating `tenants.plan`. Design partners are on Growth for free until then.
-3. **Observability** (NFR-6.3). OpenTelemetry traces and metrics:
-   - latency per enrichment step;
-   - provider error rate;
-   - cache hit rate;
-   - list staleness.
-   Plus CloudWatch alarms, and GlitchTip or Sentry with PII scrubbing. Logs already go to CloudWatch.
-4. **Rate limits across tasks.** `@fastify/rate-limit` keeps state per process; point it at Valkey.
-5. **IPinfo Lite token.** Without it, ASN, country and `IP_GEO_TZ_MISMATCH` never fire. Set `ipinfo_token` in OpenTofu or `IPINFO_TOKEN` for the worker.
-6. **Paid VPN/proxy vendor.** Run the §9.1 bake-off (IPinfo Privacy against MaxMind Anonymous IP), then implement an `IpIntelProvider` for the winner. `LayeredIpIntel` already takes it as its second argument.
-7. **Staging environment.** `infra/envs/staging`, the same modules with smaller sizes.
-8. **Dashboard follow-ups:**
-   - CSV export (FR-6.7, Growth plan);
-   - the onboarding checklist that polls for the first token and first signup;
-   - security events (forged tokens) surfaced, which are already logged;
-   - teams and roles, which are deferred.
-9. **Email verification on dashboard sign-up.** Better Auth supports it but it needs a transactional-email sub-processor, which has not been chosen.
-10. **WAF** in front of CloudFront, and a staging-to-production promotion flow.
+1. **IPinfo Lite token.** Without it, ASN, country and `IP_GEO_TZ_MISMATCH` never fire. Set `ipinfo_token` in OpenTofu or `IPINFO_TOKEN` for the worker.
+2. **Paid VPN/proxy vendor.** Run the §9.1 bake-off (IPinfo Privacy against MaxMind Anonymous IP), then implement an `IpIntelProvider` for the winner. `LayeredIpIntel` already takes it as its second argument.
+3. **Self-serve downgrades.** Growth to Starter at the end of the period (§11.4) needs a Stripe subscription schedule. Until then customers cancel in the portal or write to support.
+4. **Plan for new sign-ups.** New organisations still start on Growth (design-partner terms, §11.5). Once billing is live, switch self-serve sign-ups to Free in `createOrganisation`.
+5. **Email verification on dashboard sign-up.** Better Auth supports it, but it needs a transactional-email sub-processor, which has not been chosen.
+6. **Grafana boards and alert rules** for the exported metrics: enrichment latency and errors per step, cache hit rate, reference staleness.
+7. **Teams and roles** in the dashboard (deferred in docs/10).
 
 ## Open decisions for the team
 
 - US or EU region for launch. Default is `eu-central-1`; switching is one variable.
-- Stripe or Lago for billing.
-- GlitchTip (self-hosted) or Sentry SaaS for errors.
+- GlitchTip (self-hosted) or Sentry SaaS for errors. The code works with both; only the DSN differs.
+- A transactional-email provider (blocks email verification).
 - Whether `LINK_COUNT_3PLUS` and the rounding rule (§7, changed during the build) match what the design partners expect.
+- Whether the CSV export should include raw emails. It masks them now, with `external_user_id` as the join key.
