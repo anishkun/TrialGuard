@@ -1,5 +1,5 @@
 import cors from '@fastify/cors';
-import rateLimit from '@fastify/rate-limit';
+import rateLimit, { type RateLimitPluginOptions } from '@fastify/rate-limit';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from 'fastify';
 import { newId } from '@trialguard/crypto';
@@ -26,6 +26,8 @@ export interface AppDeps {
   /** Proxy hops to trust for the client IP (production: 2, CloudFront + load balancer). */
   trustProxy?: boolean | number;
   rateLimits?: { evaluatePerMinute: number; clientTokensPerIpPerMinute: number };
+  /** Valkey for rate-limit counters, shared by every API task. Unset: per-process (dev, tests). */
+  rateLimitRedis?: RateLimitPluginOptions['redis'];
 }
 
 type KeyScope = 'secret' | 'publishable';
@@ -92,7 +94,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     req.tenant = await deps.tenancy.context(key.tenantId);
   });
 
-  await app.register(rateLimit, { global: false });
+  // With Valkey, every API task counts against the same limit; if Valkey fails, requests pass.
+  await app.register(rateLimit, {
+    global: false,
+    ...(deps.rateLimitRedis && { redis: deps.rateLimitRedis, nameSpace: 'rl:', skipOnError: true }),
+  });
   const limits = deps.rateLimits ?? { evaluatePerMinute: 6000, clientTokensPerIpPerMinute: 30 };
   const perTenant = (req: FastifyRequest) => req.tenant?.id ?? req.ip;
 

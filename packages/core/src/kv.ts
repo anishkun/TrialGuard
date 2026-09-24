@@ -25,6 +25,11 @@ export class ValkeyKv implements Kv {
     this.client = new Redis(url, { maxRetriesPerRequest: 1, enableOfflineQueue: false, lazyConnect: false });
   }
 
+  /** The underlying connection, for libraries that take an ioredis client (API rate limits). */
+  get redis(): Redis {
+    return this.client;
+  }
+
   get(key: string) {
     return this.client.get(key);
   }

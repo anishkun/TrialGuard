@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { LocalKeyProvider } from '@trialguard/crypto';
 import { asOwner, createPgliteDb } from '@trialguard/db/pglite';
 import { DATASETS, loadReferenceData, type MxResolver } from '@trialguard/enrichment';
-import { buildApp } from '../src/app.ts';
+import { type AppDeps, buildApp } from '../src/app.ts';
 import { MemoryKv, type Plan, type ProvisionedOrganisation, provisionOrganisation, Tenancy } from '@trialguard/core';
 
 export interface Harness {
@@ -22,7 +22,9 @@ export interface Harness {
  * The whole API in-process: real Postgres (PGlite, RLS enforced), in-memory Valkey, small
  * reference lists, fake DNS. A controllable clock drives token expiry and trial ends.
  */
-export async function createHarness(opts: { plan?: Plan; realClock?: boolean } = {}): Promise<Harness> {
+export async function createHarness(
+  opts: { plan?: Plan; realClock?: boolean } & Pick<AppDeps, 'rateLimits' | 'rateLimitRedis'> = {},
+): Promise<Harness> {
   const clock = { now: Date.parse('2026-09-23T10:00:00Z') };
   const now = opts.realClock ? () => Date.now() : () => clock.now;
   const { db, owner, close } = await createPgliteDb();
@@ -52,6 +54,8 @@ export async function createHarness(opts: { plan?: Plan; realClock?: boolean } =
     mx,
     domainAge: { cachedAgeDays: async (d) => ages[d] },
     now: () => new Date(now()),
+    rateLimits: opts.rateLimits,
+    rateLimitRedis: opts.rateLimitRedis,
   });
   await app.ready();
   return { app, org, other, kv, clock, close: async () => (await app.close(), await close()) };

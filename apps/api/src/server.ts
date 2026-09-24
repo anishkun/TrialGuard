@@ -106,6 +106,7 @@ const app = await buildApp({
     ...(config.VALKEY_URL && { schedule: rdapScheduler(new Queue<RdapJob>(QUEUES.rdap, { connection: queueConnection(config.VALKEY_URL) })) }),
   }),
   trustProxy: config.TRUST_PROXY,
+  ...(kv instanceof ValkeyKv && { rateLimitRedis: kv.redis }),
   logger: {
     level: config.LOG_LEVEL,
     // Never log request bodies or auth headers: they carry PII and keys.
