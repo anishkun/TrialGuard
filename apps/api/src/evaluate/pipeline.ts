@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { encryptField, newId } from '@trialguard/crypto';
-import { securityEvents, signupIdentifiers, signups, withTenant, type Db } from '@trialguard/db';
+import { securityEvents, signupIdentifiers, signups, usageDaily, withTenant, type Db } from '@trialguard/db';
 import { CURRENT_RULESET_VERSION, decide, evaluate as runEngine, type EngineResult, type Link, type Signals } from '@trialguard/engine';
 import { geoTzMismatch, ipClassOf, isHeadless, type IpIntel, type IpIntelProvider, type MxResolver, type ReferenceData } from '@trialguard/enrichment';
 import { identifiersFor, normaliseEmail, normalisePhone, parseIp, type StoredIdentifier } from '@trialguard/linkage';
@@ -282,6 +282,11 @@ export async function evaluateSignup(
         evaluations_this_period = case when period_reset_at <= now() then 1 else evaluations_this_period + 1 end,
         period_reset_at = case when period_reset_at <= now() then date_trunc('month', now()) + interval '1 month' else period_reset_at end
       where id = ${tenant.id}`);
+    // Per-day usage, reported to Stripe by the worker for overage billing (§11.4).
+    await tx
+      .insert(usageDaily)
+      .values({ tenantId: tenant.id, day: now.toISOString().slice(0, 10), evaluations: 1 })
+      .onConflictDoUpdate({ target: [usageDaily.tenantId, usageDaily.day], set: { evaluations: sql`${usageDaily.evaluations} + 1` } });
   }).catch((err: unknown) => {
     if (idempotencyKey && String((err as { message?: string }).message ?? err).includes('idempotency_key')) {
       throw new ApiError(409, 'idempotency_conflict', 'A request with this Idempotency-Key is already being processed');

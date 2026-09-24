@@ -117,6 +117,9 @@ importers:
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
+      stripe:
+        specifier: ^22.6.2
+        version: 22.6.2(@types/node@24.13.6)
       zod:
         specifier: ^4.1.5
         version: 4.6.5
@@ -188,6 +191,9 @@ importers:
       pino:
         specifier: ^10.3.1
         version: 10.3.1
+      stripe:
+        specifier: ^22.6.2
+        version: 22.6.2(@types/node@24.13.6)
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -4043,6 +4049,15 @@ packages:
 
   strip-literal@3.1.0:
     resolution: {integrity: sha512-8r3mkIM/2+PpjHoOtiAW8Rg3jJLHaV7xPwG+YRGrv6FP0wwk/toTpATxWYOW0BKdWwl82VT2tFYi5DlROa0Mxg==}
+
+  stripe@22.6.2:
+    resolution: {integrity: sha512-PwRE2scocvXqDKPiskMa5vRJEAEkq46W69XyUYmAwrNSLr675lQnfqLwnsndAWizwgihOWw/irLmoFRo3ez7ew==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      '@types/node': '>=18'
+    peerDependenciesMeta:
+      '@types/node':
+        optional: true
 
   style-mod@4.1.4:
     resolution: {integrity: sha512-XXWIQt633/EpAFx8aZDOTjBzrCaGmhvEQlQo6MVPfa2OzO2cWo+4hV9h+6UkHYlXGfy+ODXKUdP7Pthmcu5ATw==}
@@ -8696,6 +8711,10 @@ snapshots:
   strip-literal@3.1.0:
     dependencies:
       js-tokens: 9.0.1
+
+  stripe@22.6.2(@types/node@24.13.6):
+    optionalDependencies:
+      '@types/node': 24.13.6
 
   style-mod@4.1.4: {}
 

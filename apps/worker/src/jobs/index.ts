@@ -77,3 +77,46 @@ export async function rdapLookup(rdap: RdapClient, domain: string): Promise<stri
   const registered = await rdap.lookup(domain);
   return registered ? registered.toISOString() : null;
 }
+
+// --- Usage metering ------------------------------------------------------------------------------
+
+/** Where overage usage goes: Stripe meter events in production (runtime.ts). */
+export interface UsageMeter {
+  report(event: { customerId: string; value: number; identifier: string; timestamp: Date }): Promise<void>;
+}
+
+interface UsageRow {
+  tenant_id: string;
+  day: string | Date;
+  evaluations: number;
+  stripe_customer_id: string;
+}
+
+/**
+ * Send each completed UTC day of live usage to Stripe as one meter event (docs/15-architecture.md
+ * §15.9), for Starter and Growth organisations with a subscription. The overage tiers (the plan's
+ * included evaluations, then the per-evaluation price) live on the Stripe price, not here. The
+ * event identifier is the tenant and day, so if marking the row fails after Stripe accepted it,
+ * the retry is deduplicated by Stripe.
+ */
+export async function reportUsage(db: Db, meter: UsageMeter | null, opts: { batch?: number; log: Logger }): Promise<number> {
+  if (!meter) {
+    opts.log.info({}, 'usage reporting skipped: Stripe is not configured');
+    return 0;
+  }
+  const rows = rowsOf<UsageRow>(await db.execute(sql`select * from tg_usage_to_report(${opts.batch ?? 500})`));
+  for (const r of rows) {
+    const day = typeof r.day === 'string' ? r.day.slice(0, 10) : r.day.toISOString().slice(0, 10);
+    if (r.evaluations > 0) {
+      await meter.report({
+        customerId: r.stripe_customer_id,
+        value: r.evaluations,
+        identifier: `usage:${r.tenant_id}:${day}`,
+        timestamp: new Date(`${day}T23:59:59Z`),
+      });
+    }
+    await db.execute(sql`select tg_mark_usage_reported(${r.tenant_id}, ${day}::date)`);
+  }
+  if (rows.length) opts.log.info({ days: rows.length }, 'usage reported to Stripe');
+  return rows.length;
+}

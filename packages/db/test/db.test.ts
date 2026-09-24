@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import type { PGlite } from '@electric-sql/pglite';
-import { feedback, securityEvents, signupIdentifiers, signups, tenants, withTenant, type Db } from '../src/index.ts';
+import { feedback, securityEvents, signupIdentifiers, signups, tenants, usageDaily, withTenant, type Db } from '../src/index.ts';
 import { asOwner, createPgliteDb } from '../src/pglite.ts';
 
 let db: Db;
@@ -53,6 +53,8 @@ describe('schema and migrations', () => {
       await tx.insert(signupIdentifiers).values({ tenantId: 'ten_a', kind: 'device_id', hash: Buffer.alloc(32, 7), signupId: 'sg_A1' });
       await tx.insert(feedback).values({ id: 'fb_1', tenantId: 'ten_a', signupId: 'sg_A1', outcome: 'trial_expired', source: 'api' });
       await tx.insert(securityEvents).values({ id: 'se_1', tenantId: 'ten_a', kind: 'forged_token' });
+      await tx.insert(usageDaily).values({ tenantId: 'ten_a', day: '2026-09-24', evaluations: 3 });
+      expect(await tx.select().from(usageDaily)).toEqual([{ tenantId: 'ten_a', day: '2026-09-24', evaluations: 3, reportedAt: null }]);
       const [row] = await tx.select().from(signups).where(eq(signups.id, 'sg_A1'));
       expect(row?.emailEnc).toEqual(blob);
       expect(row?.reasons).toEqual([{ code: 'EMAIL_FREE_PROVIDER', points: 5 }]);
@@ -77,6 +79,7 @@ describe('row-level security (NFR-3.3)', () => {
   it("tenant B cannot see or touch tenant A's rows", async () => {
     await withTenant(db, 'ten_b', async (tx) => {
       expect(await tx.select().from(signups)).toEqual([]);
+      expect(await tx.select().from(usageDaily)).toEqual([]);
       expect(await tx.select().from(signupIdentifiers)).toEqual([]);
       const deleted = await tx.delete(signups).where(eq(signups.id, 'sg_A1')).returning();
       expect(deleted).toEqual([]);

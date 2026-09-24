@@ -2,6 +2,8 @@ import 'server-only';
 import { keyProviderFromEnv, Tenancy } from '@trialguard/core';
 import type { KeyProvider } from '@trialguard/crypto';
 import { connectPostgres, type Db } from '@trialguard/db';
+import Stripe from 'stripe';
+import { billingConfig, type StripeApi } from './billing';
 
 /**
  * Server-side singletons. The dashboard connects as `tg_control` (migration 0002): everything the
@@ -14,6 +16,7 @@ interface Injected {
   __trialguardDb?: Db;
   __trialguardKms?: KeyProvider;
   __trialguardTenancy?: Tenancy;
+  __trialguardStripe?: StripeApi | null;
 }
 const g = globalThis as typeof globalThis & Injected;
 
@@ -37,4 +40,12 @@ export async function getKms(): Promise<KeyProvider> {
 export async function getTenancy(): Promise<Tenancy> {
   g.__trialguardTenancy ??= new Tenancy(getDb(), await getKms(), 30_000);
   return g.__trialguardTenancy;
+}
+
+/** Stripe client, or `null` when billing is not configured. Tests inject a fake. */
+export function getStripe(): StripeApi | null {
+  if (g.__trialguardStripe !== undefined) return g.__trialguardStripe;
+  const cfg = billingConfig();
+  g.__trialguardStripe = cfg ? (new Stripe(cfg.secretKey) as unknown as StripeApi) : null;
+  return g.__trialguardStripe;
 }

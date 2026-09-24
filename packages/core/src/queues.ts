@@ -14,7 +14,8 @@ export const QUEUES = {
 
 export type MaintenanceJob =
   | { name: 'refresh-reference'; data: { datasets?: string[]; mmdb?: boolean } }
-  | { name: 'purge-raw'; data: { batch?: number } };
+  | { name: 'purge-raw'; data: { batch?: number } }
+  | { name: 'report-usage'; data: Record<string, never> };
 
 export interface RdapJob {
   domain: string;

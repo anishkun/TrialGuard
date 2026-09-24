@@ -202,6 +202,17 @@ describe.runIf(built && channel)('dashboard end to end', () => {
     await page.getByText('Nothing here').waitFor();
   });
 
+  it('plan and billing shows the plan and live usage, and no checkout without Stripe configured', async () => {
+    await page.goto(`${site}/settings/billing`);
+    await page.getByText('Current plan').waitFor();
+    const text = await page.locator('main').innerText();
+    expect(text).toContain('Growth');
+    expect(text).toContain('0 live evaluations this month (UTC) of 50,000 included');
+    expect(text).toContain('Billing isn’t set up on this deployment');
+    expect(await page.getByRole('button', { name: /Choose|Upgrade|Manage billing/ }).count()).toBe(0);
+    await shot('08-billing');
+  });
+
   it("another organisation cannot see this one's signups", async () => {
     const other = await (await browser.newContext()).newPage();
     await other.goto(`${site}/signup`);

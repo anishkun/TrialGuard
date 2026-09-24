@@ -13,6 +13,10 @@ const Env = z.object({
   IPINFO_TOKEN: z.string().optional(),
   /** Concurrent RDAP lookups (registries rate-limit). */
   RDAP_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
+  /** Stripe secret key. Unset: usage is not reported (self-hosted, design partners). */
+  STRIPE_SECRET_KEY: z.string().optional(),
+  /** `event_name` of the Stripe billing meter the overage prices are attached to. */
+  STRIPE_METER_EVENT: z.string().default('trialguard_evaluations'),
 });
 
 export type WorkerConfig = z.infer<typeof Env>;
@@ -32,4 +36,6 @@ export const SCHEDULES = [
     job: { name: 'refresh-reference', data: { datasets: ['disposable', 'vpn', 'datacenter'], mmdb: true } },
   },
   { id: 'purge-raw', everyMs: 15 * 60_000, job: { name: 'purge-raw', data: {} } },
+  // Completed days only, so hourly just bounds how late a day is reported after midnight UTC.
+  { id: 'report-usage', everyMs: 3600_000, job: { name: 'report-usage', data: {} } },
 ] as const;

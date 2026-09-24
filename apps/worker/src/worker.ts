@@ -2,7 +2,8 @@
  * TrialGuard worker (docs/15-architecture.md §15.10): BullMQ on Valkey.
  *
  *   tg-maintenance  scheduled: Tor list hourly, other lists + ASN db daily, retention purge
- *                   every 15 minutes. Schedules are upserted on start, so deploys converge.
+ *                   every 15 minutes, usage to Stripe hourly. Schedules are upserted on start,
+ *                   so deploys converge.
  *   tg-rdap         on demand: the API enqueues a domain on an RDAP cache miss (§9.4).
  *
  * Runs as many replicas as needed: BullMQ hands each job to exactly one worker.
@@ -11,7 +12,7 @@ import { Queue, Worker, type Job } from 'bullmq';
 import pino from 'pino';
 import { QUEUES, queueConnection, type MaintenanceJob, type RdapJob } from '@trialguard/core';
 import { loadConfig, SCHEDULES } from './config.ts';
-import { purgeRaw, rdapLookup, refreshReference } from './jobs/index.ts';
+import { purgeRaw, rdapLookup, refreshReference, reportUsage } from './jobs/index.ts';
 import { createRuntime } from './runtime.ts';
 
 const config = loadConfig();
@@ -43,6 +44,8 @@ const workers = [
           return refreshReference(runtime.refresh, job.data as { datasets?: string[]; mmdb?: boolean });
         case 'purge-raw':
           return purgeRaw(runtime.db(), { batch: (job.data as { batch?: number }).batch, log });
+        case 'report-usage':
+          return reportUsage(runtime.db(), runtime.meter, { log });
         default:
           throw new Error(`unknown maintenance job ${String(job.name)}`);
       }

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { usageDaily, withTenant } from '@trialguard/db';
 import { quotaKey } from '../src/evaluate/quota.ts';
 import { CHROME_MAC, createHarness, type Harness } from './harness.ts';
 
@@ -34,6 +35,9 @@ describe('Free-plan monthly cap', () => {
     expect(first.warning).toBeUndefined();
     expect(dry.body.score).toEqual(expect.any(Number));
     expect(await used(tenantId)).toBe(1);
+    // The billing record of the same usage, per UTC day (reported to Stripe by the worker).
+    const rows = await withTenant(h.db, tenantId, (tx) => tx.select().from(usageDaily));
+    expect(rows).toEqual([{ tenantId, day: '2026-09-23', evaluations: 1, reportedAt: null }]);
   });
 
   it('over the cap: 200, allow, score null, warning header, nothing stored', async () => {

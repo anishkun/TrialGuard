@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { LocalKeyProvider } from '@trialguard/crypto';
+import type { Db } from '@trialguard/db';
 import { asOwner, createPgliteDb } from '@trialguard/db/pglite';
 import { DATASETS, loadReferenceData, type MxResolver } from '@trialguard/enrichment';
 import { type AppDeps, buildApp } from '../src/app.ts';
@@ -11,6 +12,7 @@ import { MemoryKv, type Plan, type ProvisionedOrganisation, provisionOrganisatio
 
 export interface Harness {
   app: FastifyInstance;
+  db: Db;
   org: ProvisionedOrganisation;
   other: ProvisionedOrganisation;
   kv: MemoryKv;
@@ -58,7 +60,7 @@ export async function createHarness(
     rateLimitRedis: opts.rateLimitRedis,
   });
   await app.ready();
-  return { app, org, other, kv, clock, close: async () => (await app.close(), await close()) };
+  return { app, db, org, other, kv, clock, close: async () => (await app.close(), await close()) };
 }
 
 export const CHROME_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36';

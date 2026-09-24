@@ -6,10 +6,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { encryptField, LocalKeyProvider } from '@trialguard/crypto';
 import { KvCache, provisionOrganisation, QUEUES, queueConnection, rdapScheduler, type RdapJob, ValkeyKv } from '@trialguard/core';
-import { signups, withTenant } from '@trialguard/db';
-import { createPgliteDb } from '@trialguard/db/pglite';
+import { signups, usageDaily, withTenant } from '@trialguard/db';
+import { asOwner, createPgliteDb } from '@trialguard/db/pglite';
 import { MemoryCache, RdapClient } from '@trialguard/enrichment';
-import { purgeRaw, rdapLookup, refreshReference, type Logger } from '../src/jobs/index.ts';
+import { purgeRaw, rdapLookup, refreshReference, reportUsage, type Logger, type UsageMeter } from '../src/jobs/index.ts';
 import { SCHEDULES } from '../src/config.ts';
 
 const log = (): Logger & { entries: { level: string; obj: object; msg: string }[] } => {
@@ -98,6 +98,68 @@ describe('purge-raw job', () => {
   });
 });
 
+describe('report-usage job', () => {
+  it('reports each completed day of paid live usage once, as one Stripe meter event', async () => {
+    const { db, owner, close } = await createPgliteDb(); // as tg_app, like the worker
+    const kms = new LocalKeyProvider(randomBytes(32));
+    const [paid, free, unsubscribed] = await asOwner(owner, () =>
+      Promise.all([
+        provisionOrganisation(db, kms, { name: 'Paid', plan: 'starter' }),
+        provisionOrganisation(db, kms, { name: 'Free', plan: 'free' }),
+        provisionOrganisation(db, kms, { name: 'Design partner', plan: 'growth' }),
+      ]),
+    );
+    const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
+    await asOwner(owner, async () => {
+      await owner.query(
+        `insert into billing_customers (org_id, stripe_customer_id, stripe_subscription_id, subscribed_at) values
+           ($1, 'cus_paid', 'sub_1', now() - interval '3 days'), ($2, 'cus_free', null, null)`,
+        [paid!.orgId, free!.orgId],
+      );
+    });
+    const usage = async (tenantId: string, rows: [string, number][]) =>
+      withTenant(db, tenantId, (tx) => tx.insert(usageDaily).values(rows.map(([d, n]) => ({ tenantId, day: d, evaluations: n }))));
+    await usage(paid!.live.tenantId, [[day(-5), 7], [day(-2), 40], [day(-1), 0], [day(0), 12]]); // before subscribing, reportable, empty, today
+    await usage(paid!.test.tenantId, [[day(-1), 99]]); // test mode is never billed
+    await usage(free!.live.tenantId, [[day(-1), 5]]);
+    await usage(unsubscribed!.live.tenantId, [[day(-1), 5]]);
+
+    const events: Parameters<UsageMeter['report']>[0][] = [];
+    const meter: UsageMeter = { report: async (e) => void events.push(e) };
+    expect(await reportUsage(db, meter, { log: log() })).toBe(2);
+    expect(events).toEqual([
+      { customerId: 'cus_paid', value: 40, identifier: `usage:${paid!.live.tenantId}:${day(-2)}`, timestamp: new Date(`${day(-2)}T23:59:59Z`) },
+    ]); // the empty day is marked without an event
+    expect(await reportUsage(db, meter, { log: log() })).toBe(0);
+    expect(events).toHaveLength(1);
+    await close();
+  });
+
+  it('a Stripe failure leaves the day unreported for the next run', async () => {
+    const { db, owner, close } = await createPgliteDb();
+    const kms = new LocalKeyProvider(randomBytes(32));
+    const org = await asOwner(owner, async () => {
+      const o = await provisionOrganisation(db, kms, { name: 'Paid', plan: 'growth' });
+      await owner.query(`insert into billing_customers values ($1, 'cus_1', 'sub_1', 'active', now() - interval '9 days', now())`, [o.orgId]);
+      return o;
+    });
+    const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    await withTenant(db, org.live.tenantId, (tx) => tx.insert(usageDaily).values({ tenantId: org.live.tenantId, day: yesterday, evaluations: 3 }));
+    const failing: UsageMeter = { report: async () => Promise.reject(new Error('stripe down')) };
+    await expect(reportUsage(db, failing, { log: log() })).rejects.toThrow('stripe down');
+    const ok = vi.fn(async () => {});
+    expect(await reportUsage(db, { report: ok }, { log: log() })).toBe(1);
+    expect(ok).toHaveBeenCalledTimes(1);
+    await close();
+  });
+
+  it('does nothing without Stripe configured', async () => {
+    const l = log();
+    expect(await reportUsage({} as never, null, { log: l })).toBe(0);
+    expect(l.entries[0]!.msg).toMatch(/not configured/);
+  });
+});
+
 describe('rdap job', () => {
   it('looks up the domain and writes the cache entry the API reads', async () => {
     const cache = new MemoryCache();
@@ -118,6 +180,7 @@ describe('schedules', () => {
       ['refresh-tor', 3600_000],
       ['refresh-lists', 86_400_000],
       ['purge-raw', 900_000],
+      ['report-usage', 3600_000],
     ]);
   });
 });

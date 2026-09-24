@@ -146,7 +146,16 @@ locals {
     { for s in keys(local.db_role) : "db-password-${s}" => random_password.db[s].result },
     { "valkey-url" = module.data.valkey_url, "better-auth-secret" = random_password.auth.result },
     var.ipinfo_token == "" ? {} : { "ipinfo-token" = var.ipinfo_token },
+    var.stripe_secret_key == "" ? {} : { "stripe-secret-key" = var.stripe_secret_key, "stripe-webhook-secret" = var.stripe_webhook_secret },
   )
+  # Billing is on when a Stripe key is set. The dashboard also needs the prices to offer checkout.
+  stripe_secrets = var.stripe_secret_key == "" ? [] : ["stripe-secret-key", "stripe-webhook-secret"]
+  stripe_prices = var.stripe_prices == null ? {} : {
+    STRIPE_PRICE_STARTER       = var.stripe_prices.starter
+    STRIPE_PRICE_STARTER_USAGE = var.stripe_prices.starter_usage
+    STRIPE_PRICE_GROWTH        = var.stripe_prices.growth
+    STRIPE_PRICE_GROWTH_USAGE  = var.stripe_prices.growth_usage
+  }
 }
 
 resource "aws_secretsmanager_secret" "this" {
@@ -401,14 +410,17 @@ module "worker" {
     NODE_ENV            = "production"
     TG_DATA_DIR         = "/tmp/reference"
     TG_REFERENCE_BUCKET = module.data.reference_bucket
+    STRIPE_METER_EVENT  = var.stripe_meter_event
   }
   secrets = merge(
     { DATABASE_URL = local.secret["database-url-worker"], VALKEY_URL = local.secret["valkey-url"] },
     var.ipinfo_token == "" ? {} : { IPINFO_TOKEN = local.secret["ipinfo-token"] },
+    var.stripe_secret_key == "" ? {} : { STRIPE_SECRET_KEY = local.secret["stripe-secret-key"] },
   )
   secret_arns = concat(
     [local.secret["database-url-worker"], local.secret["valkey-url"]],
     var.ipinfo_token == "" ? [] : [local.secret["ipinfo-token"]],
+    var.stripe_secret_key == "" ? [] : [local.secret["stripe-secret-key"]],
   )
   task_policy_json = data.aws_iam_policy_document.worker.json
 }
@@ -426,15 +438,21 @@ module "dashboard" {
   desired_count      = 1
   port               = 3000
   target_group_arn   = aws_lb_target_group.dashboard.arn
-  environment = {
+  environment = merge({
     NODE_ENV           = "production"
     BETTER_AUTH_URL    = "https://app.${var.domain}"
     TG_PUBLIC_API_BASE = "https://api.${var.domain}"
     TG_DOCS_URL        = "https://docs.${var.domain}"
     TG_KMS_KEY_ID      = module.data.tenant_key_arn
-  }
-  secrets          = { DATABASE_URL = local.secret["database-url-dashboard"], BETTER_AUTH_SECRET = local.secret["better-auth-secret"] }
-  secret_arns      = [local.secret["database-url-dashboard"], local.secret["better-auth-secret"]]
+  }, local.stripe_prices)
+  secrets = merge(
+    { DATABASE_URL = local.secret["database-url-dashboard"], BETTER_AUTH_SECRET = local.secret["better-auth-secret"] },
+    var.stripe_secret_key == "" ? {} : { STRIPE_SECRET_KEY = local.secret["stripe-secret-key"], STRIPE_WEBHOOK_SECRET = local.secret["stripe-webhook-secret"] },
+  )
+  secret_arns = concat(
+    [local.secret["database-url-dashboard"], local.secret["better-auth-secret"]],
+    [for s in local.stripe_secrets : local.secret[s]],
+  )
   task_policy_json = data.aws_iam_policy_document.dashboard.json
 }
 

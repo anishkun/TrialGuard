@@ -4,9 +4,10 @@ import { cookies, headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getAuth } from '@/lib/auth';
+import * as billing from '@/lib/billing';
 import { getSession, MODE_COOKIE, requireContext, type Mode } from '@/lib/context';
 import * as m from '@/lib/mutations';
-import { getDb, getKms, getTenancy } from '@/lib/server';
+import { getDb, getKms, getStripe, getTenancy } from '@/lib/server';
 
 /**
  * Server actions. Every one re-checks the session and organisation membership through
@@ -126,6 +127,53 @@ export async function rotateTokenSecretAction(_prev: FormState): Promise<FormSta
     (await getTenancy()).invalidate(ctx.tenant.id);
     revalidatePath('/settings/keys');
     return { ok: true, message: 'Signing secret rotated.' };
+  });
+}
+
+// --- Billing (Settings → Plan and billing) ---------------------------------------------------------
+
+function stripeOrError() {
+  const cfg = billing.billingConfig();
+  const stripe = getStripe();
+  if (!cfg || !stripe) throw new m.UserError('Billing is not set up on this deployment. Write to us to change plan.');
+  return { cfg, stripe };
+}
+
+const dashboardUrl = () => process.env.BETTER_AUTH_URL ?? 'http://localhost:3000';
+
+export async function startCheckoutAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const ctx = await requireContext();
+  const url = await guard(async () => {
+    const { cfg, stripe } = stripeOrError();
+    return billing.startCheckout(getDb(), stripe, cfg, {
+      orgId: ctx.org.id,
+      orgName: ctx.org.name,
+      email: ctx.user.email,
+      currentPlan: ctx.tenant.plan,
+      plan: String(form.get('plan') ?? ''),
+      baseUrl: dashboardUrl(),
+    });
+  });
+  if (typeof url !== 'string') return url;
+  redirect(url);
+}
+
+export async function openPortalAction(_prev: FormState): Promise<FormState> {
+  const ctx = await requireContext();
+  const url = await guard(async () => billing.openPortal(getDb(), stripeOrError().stripe, ctx.org.id, `${dashboardUrl()}/settings/billing`));
+  if (typeof url !== 'string') return url;
+  redirect(url);
+}
+
+export async function upgradeAction(_prev: FormState, form: FormData): Promise<FormState> {
+  const ctx = await requireContext();
+  return guard(async () => {
+    const { cfg, stripe } = stripeOrError();
+    await billing.upgradeSubscription(getDb(), stripe, cfg, ctx.org.id, String(form.get('plan') ?? ''));
+    const tenancy = await getTenancy();
+    for (const id of Object.values(ctx.tenantIds)) tenancy.invalidate(id);
+    revalidatePath('/', 'layout');
+    return { ok: true, message: 'Upgraded to Growth. The prorated difference is charged now.' };
   });
 }
 

@@ -41,3 +41,34 @@ variable "ipinfo_token" {
   default     = ""
   sensitive   = true
 }
+
+variable "stripe_secret_key" {
+  description = "Stripe secret key (docs/15-architecture.md §15.9). Empty: no self-serve billing, plans are set by hand (design partners)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "stripe_webhook_secret" {
+  description = "Signing secret of the Stripe webhook endpoint https://app.<domain>/api/stripe/webhook."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "stripe_prices" {
+  description = "Stripe price ids: the flat monthly price and the metered overage price of each self-serve plan."
+  type = object({
+    starter       = string
+    starter_usage = string
+    growth        = string
+    growth_usage  = string
+  })
+  default = null
+}
+
+variable "stripe_meter_event" {
+  description = "event_name of the Stripe billing meter the overage prices use."
+  type        = string
+  default     = "trialguard_evaluations"
+}

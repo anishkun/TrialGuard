@@ -2,7 +2,7 @@
  * Typed view of migrations/*.sql for Drizzle queries. The SQL files are the source of truth
  * (they carry the RLS policies); test/db.test.ts round-trips every table to catch drift.
  */
-import { boolean, customType, index, integer, jsonb, pgTable, primaryKey, smallint, text, timestamp } from 'drizzle-orm/pg-core';
+import { boolean, customType, date, index, integer, jsonb, pgTable, primaryKey, smallint, text, timestamp } from 'drizzle-orm/pg-core';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
   dataType: () => 'bytea',
@@ -165,6 +165,29 @@ export const orgMembers = pgTable(
   (t) => [primaryKey({ columns: [t.orgId, t.userId] })],
 );
 
+// --- Billing (migration 0003) --------------------------------------------------------------------
+
+export const billingCustomers = pgTable('billing_customers', {
+  orgId: text('org_id').primaryKey(),
+  stripeCustomerId: text('stripe_customer_id').notNull().unique(),
+  stripeSubscriptionId: text('stripe_subscription_id'),
+  subscriptionStatus: text('subscription_status'),
+  subscribedAt: ts('subscribed_at'),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+});
+
+export const usageDaily = pgTable(
+  'usage_daily',
+  {
+    tenantId: text('tenant_id').notNull(),
+    /** UTC day, `YYYY-MM-DD`. */
+    day: date('day', { mode: 'string' }).notNull(),
+    evaluations: integer('evaluations').notNull().default(0),
+    reportedAt: ts('reported_at'),
+  },
+  (t) => [primaryKey({ columns: [t.tenantId, t.day] })],
+);
+
 export const schema = {
   organisations,
   tenants,
@@ -178,4 +201,6 @@ export const schema = {
   authAccounts,
   authVerifications,
   orgMembers,
+  billingCustomers,
+  usageDaily,
 };
