@@ -8,6 +8,7 @@ import * as billing from '@/lib/billing';
 import { getSession, MODE_COOKIE, requireContext, type Mode } from '@/lib/context';
 import * as m from '@/lib/mutations';
 import { getDb, getKms, getStripe, getTenancy } from '@/lib/server';
+import { reportError } from '@trialguard/telemetry';
 
 /**
  * Server actions. Every one re-checks the session and organisation membership through
@@ -31,6 +32,7 @@ async function guard<T>(fn: () => Promise<T>): Promise<T | FormState> {
     // redirect() and notFound() throw control-flow errors that must propagate.
     if (err && typeof err === 'object' && 'digest' in err) throw err;
     console.error('[dashboard] action failed', err);
+    reportError(err, { where: 'server-action' });
     return { error: 'Something went wrong on our side. Nothing was changed; try again.' };
   }
 }

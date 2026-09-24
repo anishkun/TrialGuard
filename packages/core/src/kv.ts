@@ -1,5 +1,6 @@
 import { Redis } from 'ioredis';
 import type { Cache } from '@trialguard/enrichment';
+import { instruments } from '@trialguard/telemetry';
 
 /**
  * The small slice of Valkey the API needs: pending client tokens, replay markers, velocity
@@ -59,7 +60,9 @@ export class ValkeyKv implements Kv {
     }
   }
   async close() {
-    await this.client.quit();
+    // QUIT needs a live connection (the offline queue is off): a short CLI job can finish first.
+    if (this.client.status === 'ready') await this.client.quit();
+    else this.client.disconnect();
   }
 }
 
@@ -112,6 +115,7 @@ export class KvCache implements Cache {
   async get<T>(key: string): Promise<T | undefined> {
     try {
       const v = await this.kv.get(`c:${key}`);
+      instruments().cacheLookups.add(1, { cache: key.slice(0, key.indexOf(':')), result: v === null ? 'miss' : 'hit' });
       return v === null ? undefined : (JSON.parse(v) as T);
     } catch {
       return undefined;

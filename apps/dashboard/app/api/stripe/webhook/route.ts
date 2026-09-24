@@ -1,5 +1,6 @@
 import { billingConfig, handleStripeEvent, verifyWebhook } from '@/lib/billing';
 import { getDb, getStripe } from '@/lib/server';
+import { reportError } from '@trialguard/telemetry';
 
 /**
  * Stripe webhook endpoint (`https://<dashboard>/api/stripe/webhook`). Subscribe it to
@@ -23,6 +24,7 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ received: true });
   } catch (err) {
     console.error(JSON.stringify({ msg: 'stripe webhook failed', event: event.id, type: event.type, err: String(err) }));
+    reportError(err, { where: 'stripe-webhook', type: event.type });
     return new Response('Webhook handling failed', { status: 500 });
   }
 }

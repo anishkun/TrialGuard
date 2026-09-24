@@ -4,7 +4,8 @@ import { join, resolve } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { LocalKeyProvider, type KeyProvider } from '@trialguard/crypto';
 import { connectPostgres, type Db } from '@trialguard/db';
-import { DnsMxResolver, LayeredIpIntel, loadReferenceData, RdapClient, type ReferenceData } from '@trialguard/enrichment';
+import { DATASETS, DnsMxResolver, LayeredIpIntel, loadReferenceData, RdapClient, type ReferenceData } from '@trialguard/enrichment';
+import { observeReferenceData, startTelemetry } from '@trialguard/telemetry';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { Queue } from 'bullmq';
@@ -24,6 +25,7 @@ import {
 
 const config = loadConfig();
 const log = (msg: string) => console.log(`[trialguard] ${msg}`);
+const telemetry = await startTelemetry({ service: 'api' });
 
 // --- Key-encryption key --------------------------------------------------------------------
 async function keyProvider(): Promise<KeyProvider> {
@@ -71,6 +73,10 @@ async function syncReference(): Promise<void> {
 }
 await syncReference().catch((err) => console.error('[trialguard] initial reference sync failed; using local copy', err));
 let reference: ReferenceData = await loadReferenceData(resolve(config.TG_DATA_DIR));
+observeReferenceData(() => ({
+  datasets: Object.values(DATASETS).map((d) => ({ name: d.file, updatedAt: reference.manifest[d.file]?.updatedAt ?? null })),
+  stale: reference.stale,
+}));
 log(`reference data: ${JSON.stringify(reference.counts)}${reference.stale.length ? ` — stale/missing: ${reference.stale.join(', ')} (run tg-refresh-data)` : ''}`);
 const reload = setInterval(async () => {
   try {
@@ -124,6 +130,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     await app.close();
     await kv.close();
     await close();
+    await telemetry.shutdown();
     process.exit(0);
   });
 }

@@ -14,6 +14,7 @@
     "@trialguard/core": "workspace:*",
     "@trialguard/db": "workspace:*",
     "@trialguard/enrichment": "workspace:*",
+    "@trialguard/telemetry": "workspace:*",
     "bullmq": "^6.3.8",
     "drizzle-orm": "^0.45.3",
     "pino": "^10.3.1",

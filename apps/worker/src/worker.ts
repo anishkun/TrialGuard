@@ -11,12 +11,14 @@
 import { Queue, Worker, type Job } from 'bullmq';
 import pino from 'pino';
 import { QUEUES, queueConnection, type MaintenanceJob, type RdapJob } from '@trialguard/core';
+import { instruments, reportError, startTelemetry } from '@trialguard/telemetry';
 import { loadConfig, SCHEDULES } from './config.ts';
 import { purgeRaw, rdapLookup, refreshReference, reportUsage } from './jobs/index.ts';
 import { createRuntime } from './runtime.ts';
 
 const config = loadConfig();
 const log = pino({ level: config.LOG_LEVEL, base: { service: 'worker' } });
+const telemetry = await startTelemetry({ service: 'worker' });
 if (!config.VALKEY_URL) {
   log.fatal({}, 'VALKEY_URL is required to run the queue worker (use `pnpm job <name>` to run a single job without it)');
   process.exit(2);
@@ -62,7 +64,16 @@ const workers = [
 ];
 
 for (const w of workers) {
-  w.on('failed', (job, err) => log.warn({ queue: w.name, job: job?.name, id: job?.id, attempts: job?.attemptsMade, err: err.message }, 'job failed'));
+  w.on('completed', (job) => {
+    instruments().jobs.add(1, { queue: w.name, job: job.name, outcome: 'completed' });
+    if (job.processedOn && job.finishedOn) instruments().jobDuration.record(job.finishedOn - job.processedOn, { queue: w.name, job: job.name });
+  });
+  w.on('failed', (job, err) => {
+    log.warn({ queue: w.name, job: job?.name, id: job?.id, attempts: job?.attemptsMade, err: err.message }, 'job failed');
+    instruments().jobs.add(1, { queue: w.name, job: job?.name ?? 'unknown', outcome: 'failed' });
+    // Report once retries are exhausted; a transient upstream failure that a retry fixes is noise.
+    if (!job || job.attemptsMade >= (job.opts.attempts ?? 1)) reportError(err, { queue: w.name, job: job?.name ?? 'unknown' });
+  });
   w.on('error', (err) => log.error({ queue: w.name, err: err.message }, 'worker error'));
 }
 log.info({ schedules: SCHEDULES.map((s) => s.id) }, 'worker started');
@@ -74,6 +85,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     await maintenance.close();
     await connection.quit();
     await runtime.close();
+    await telemetry.shutdown();
     process.exit(0);
   });
 }

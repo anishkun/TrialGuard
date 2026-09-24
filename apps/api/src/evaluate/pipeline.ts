@@ -7,6 +7,7 @@ import { geoTzMismatch, ipClassOf, isHeadless, type IpIntel, type IpIntelProvide
 import { identifiersFor, normaliseEmail, normalisePhone, parseIp, type StoredIdentifier } from '@trialguard/linkage';
 import { ApiError } from '../errors.ts';
 import { type Kv, type TenantContext } from '@trialguard/core';
+import { instruments, timeStep } from '@trialguard/telemetry';
 import { findLinks, type LinkedSignup } from './linkage.ts';
 import { countEvaluation, overQuota } from './quota.ts';
 import { checkClientToken, isUuid, type TokenOutcome } from './token.ts';
@@ -71,7 +72,10 @@ export async function evaluateSignup(
   const phone = body.phone ? normalisePhone(body.phone) : null;
 
   // --- Free-tier cap (§11.2): an unscored allow, never an error, and nothing is stored ---
-  if (await overQuota(deps.kv, tenant, now)) return quotaExceeded(tenant, body, now);
+  if (await overQuota(deps.kv, tenant, now)) {
+    instruments().evaluations.add(1, { mode: tenant.mode, outcome: 'quota_exceeded' });
+    return quotaExceeded(tenant, body, now);
+  }
 
   // --- Client token (every problem is scored, never rejected: §8.4) ---
   const token = await checkClientToken(deps.kv, tenant, body.client_token, { ip: ip?.address ?? null, userAgent: ua }, now.getTime(), !dryRun);
@@ -112,13 +116,15 @@ export async function evaluateSignup(
   const ref = deps.reference();
   const domainClass = ref.email.classify(email.domain);
   const [mxValid, domainAgeDays, intel, linkage, velocity] = await Promise.all([
-    domainClass.freeProvider ? Promise.resolve(true) : deps.mx.hasMx(email.domain),
+    domainClass.freeProvider ? Promise.resolve(true) : timeStep('mx', () => deps.mx.hasMx(email.domain)),
     domainClass.freeProvider || domainClass.disposable
       ? Promise.resolve(null)
-      : deps.domainAge.cachedAgeDays(email.domain).then((d) => d ?? null, () => null),
-    ip ? deps.ipIntel().lookup(ip.address).catch((): IpIntel | null => null) : Promise.resolve(null),
-    withTenant(deps.db, tenant.id, (tx) => findLinks(tx, tenant.id, identifiers, { hasSequenceSuffix: email.hasSequenceSuffix, now })),
-    readVelocity(deps.kv, velocityCounters),
+      : timeStep('domain_age', () => deps.domainAge.cachedAgeDays(email.domain)).then((d) => d ?? null, () => null),
+    ip ? timeStep('ip_intel', () => deps.ipIntel().lookup(ip.address)).catch((): IpIntel | null => null) : Promise.resolve(null),
+    timeStep('linkage', () =>
+      withTenant(deps.db, tenant.id, (tx) => findLinks(tx, tenant.id, identifiers, { hasSequenceSuffix: email.hasSequenceSuffix, now })),
+    ),
+    timeStep('velocity', () => readVelocity(deps.kv, velocityCounters)),
   ]);
 
   const signals: Signals = {
@@ -230,6 +236,8 @@ export async function evaluateSignup(
     ruleset_version: result.rulesetVersion,
     evaluated_at: now.toISOString(),
   };
+
+  instruments().evaluations.add(1, { mode: tenant.mode, outcome: decision.recommendedAction, dry_run: dryRun });
 
   const securityEvent =
     token.state === 'invalid' && token.error !== 'malformed' ? { kind: `client_token_${token.error}`, detail: {} } : null;

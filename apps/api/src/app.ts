@@ -10,6 +10,7 @@ import { ApiError, notFound } from './errors.ts';
 import { evaluateSignup, type DomainAgeSource, type EvaluateBody } from './evaluate/pipeline.ts';
 import { issueClientToken, recordInteraction, type ClientSignalsBody } from './evaluate/token.ts';
 import { type Kv, parseSettings, PLAN_FEATURES, SettingsPatchSchema, type Tenancy, type TenantContext } from '@trialguard/core';
+import { inSpan, instruments, reportError } from '@trialguard/telemetry';
 import { loadContract } from './openapi.ts';
 import { signupRecord } from './records.ts';
 
@@ -77,7 +78,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       return reply.status(e.statusCode).send({ error: { code: 'invalid_request', message: e.message, request_id: requestId } });
     }
     req.log.error({ err }, 'unhandled error');
+    reportError(err, { route: req.routeOptions.url ?? 'unmatched' });
     return reply.status(500).send({ error: { code: 'internal_error', message: 'Unexpected error. Fail open on the client.', request_id: requestId } });
+  });
+
+  // --- Metrics: latency by route template (never the raw URL: it carries signup ids) ---
+  app.addHook('onResponse', async (req, reply) => {
+    instruments().httpDuration.record(reply.elapsedTime, { route: req.routeOptions.url ?? 'unmatched', method: req.method, status: reply.statusCode });
   });
 
   // --- Auth: bearer API key → tenant context. Scope per route (NFR-3.2) ---
@@ -153,7 +160,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if (key !== undefined && (key.length === 0 || key.length > 255)) {
         throw new ApiError(400, 'invalid_request', 'Idempotency-Key must be 1–255 characters', 'Idempotency-Key');
       }
-      const result = await evaluateSignup(evalDeps, req.tenant, req.body, key);
+      const result = await inSpan('evaluate', { 'tg.mode': req.tenant.mode }, () => evaluateSignup(evalDeps, req.tenant, req.body, key));
       if (result.quota_exceeded) reply.header('TrialGuard-Warning', 'quota_exceeded');
       return result;
     },
