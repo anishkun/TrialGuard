@@ -73,5 +73,30 @@ jobs:
           context: .
           target: ${{ matrix.target }}
           push: false
+          load: true
+          tags: trialguard-${{ matrix.target }}:ci
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+      # A successful build does not prove the image starts: module resolution happens at run time.
+      - name: Start the image
+        run: |
+          case "${{ matrix.target }}" in
+            api)
+              docker run -d --name smoke -p 8080:8080 -e NODE_ENV=development trialguard-api:ci
+              url=http://localhost:8080/health ;;
+            dashboard)
+              # The login page renders without a database; the client connects lazily.
+              docker run -d --name smoke -p 3000:3000 -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
+                -e BETTER_AUTH_SECRET=ci-only-secret-at-least-32-characters-long -e BETTER_AUTH_URL=http://localhost:3000 \
+                trialguard-dashboard:ci
+              url=http://localhost:3000/login ;;
+            worker)
+              # The job CLI loads the worker's full module graph, then prints usage without Valkey.
+              docker run --rm -e NODE_ENV=development trialguard-worker:ci node --import tsx src/cli.ts > out.txt 2>&1 || true
+              cat out.txt
+              grep -q '^usage: job' out.txt
+              exit ;;
+          esac
+          for i in $(seq 1 30); do curl -sf "$url" >/dev/null && exit 0; sleep 2; done
+          docker logs smoke
+          exit 1

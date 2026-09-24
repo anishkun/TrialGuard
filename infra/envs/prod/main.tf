@@ -451,7 +451,7 @@ module "migrate" {
   cpu                = 256
   memory             = 512
   desired_count      = 0
-  command            = ["node", "--import", "tsx", "packages/db/src/cli/migrate.ts"]
+  command            = ["node", "--import", "tsx", "../../packages/db/src/cli/migrate.ts"]
   environment        = { DB_HOST = module.data.db_address, DB_NAME = module.data.db_name }
   secrets = {
     DB_OWNER_USER            = "${module.data.db_master_secret_arn}:username::"

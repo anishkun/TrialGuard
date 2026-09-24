@@ -5,6 +5,8 @@
 #   docker build --target dashboard  -t trialguard-dashboard .
 # Workspace packages ship TypeScript source; the API and worker run it with tsx (esbuild), which
 # keeps runtime file lookups (ruleset, reference config) exactly as in development.
+# `node --import tsx` resolves tsx from the working directory, and pnpm installs it only in each
+# app's own node_modules, so the API and worker images run from their app directory.
 
 FROM node:22-alpine AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -20,11 +22,12 @@ FROM node:22-alpine AS api
 RUN apk add --no-cache tini
 WORKDIR /repo
 COPY --from=api-build /repo /repo
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080
+WORKDIR /repo/apps/api
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 TG_DATA_DIR=/repo/data
 USER node
 EXPOSE 8080
 ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node", "--import", "tsx", "apps/api/src/server.ts"]
+CMD ["node", "--import", "tsx", "src/server.ts"]
 
 # --- Worker -----------------------------------------------------------------------------------------
 FROM base AS worker-build
@@ -34,11 +37,12 @@ FROM node:22-alpine AS worker
 RUN apk add --no-cache tini
 WORKDIR /repo
 COPY --from=worker-build /repo /repo
-ENV NODE_ENV=production
+WORKDIR /repo/apps/worker
+ENV NODE_ENV=production TG_DATA_DIR=/repo/data
 USER node
 ENTRYPOINT ["/sbin/tini", "--"]
-# Also used as the one-off migration task: command ["node","--import","tsx","packages/db/src/cli/migrate.ts"]
-CMD ["node", "--import", "tsx", "apps/worker/src/worker.ts"]
+# Also used as the one-off migration task: command ["node","--import","tsx","../../packages/db/src/cli/migrate.ts"]
+CMD ["node", "--import", "tsx", "src/worker.ts"]
 
 # --- Dashboard --------------------------------------------------------------------------------------
 FROM base AS dashboard-build
