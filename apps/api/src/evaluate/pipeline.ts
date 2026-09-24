@@ -70,7 +70,7 @@ export async function evaluateSignup(
   const recovery = body.recovery_email ? normaliseEmail(body.recovery_email) : null;
   const phone = body.phone ? normalisePhone(body.phone) : null;
 
-  // --- Free-tier cap (�11.2): an unscored allow, never an error, and nothing is stored ---
+  // --- Free-tier cap (§11.2): an unscored allow, never an error, and nothing is stored ---
   if (await overQuota(deps.kv, tenant, now)) return quotaExceeded(tenant, body, now);
 
   // --- Client token (every problem is scored, never rejected: §8.4) ---
@@ -236,7 +236,6 @@ export async function evaluateSignup(
 
   if (dryRun) {
     if (securityEvent) await recordSecurityEvent(deps.db, tenant.id, securityEvent);
-    await countEvaluation(deps.kv, tenant, now).catch((err) => deps.log.warn({ err }, 'quota increment failed'));
     return response;
   }
 

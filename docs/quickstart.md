@@ -207,7 +207,7 @@ The SDKs default to a **1-second timeout**, which includes one automatic retry. 
 
 ### Free-plan cap
 
-On the Free plan, after 2,000 evaluations in a calendar month (UTC), the API still answers `200` with `action: "allow"`, `score: null` and `quota_exceeded: true` (SDKs: `quotaExceeded` / `quota_exceeded`), plus a `TrialGuard-Warning: quota_exceeded` header. Those signups are not scored or stored, so they can't be linked later. Test and live keys each have their own 2,000. Paid plans are never capped; usage over the plan's allowance is billed.
+On the Free plan, after 2,000 evaluations in a calendar month (UTC; dry runs don't count), the API still answers `200` with `action: "allow"`, `score: null` and `quota_exceeded: true` (SDKs: `quotaExceeded` / `quota_exceeded`), plus a `TrialGuard-Warning: quota_exceeded` header. Those signups are not scored or stored, so they can't be linked later. Test and live keys each have their own 2,000. Paid plans are never capped; usage over the plan's allowance is billed.
 
 ## Step 3 — Close the loop
 

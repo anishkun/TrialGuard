@@ -2,9 +2,10 @@ import { PLAN_FEATURES, type Kv, type TenantContext } from '@trialguard/core';
 
 /**
  * Free-tier cap (docs/11-pricing.md §11.2): a per-tenant counter per UTC calendar month in Valkey,
- * so billing is never on the hot path (§15.9). Test and live tenants are capped separately, so a
- * test key cannot be used as an unmetered live key. The counter is a soft cap: concurrent requests
- * at the boundary can overshoot by a few, which is acceptable for a free plan.
+ * so billing is never on the hot path (§15.9). Dry runs don't count (§11.4) but are not scored over
+ * the cap either. Test and live tenants are capped separately, so a test key cannot be used as an
+ * unmetered live key. The counter is a soft cap: concurrent requests at the boundary can overshoot
+ * by a few, which is acceptable for a free plan.
  */
 const TTL = 40 * 24 * 3600;
 

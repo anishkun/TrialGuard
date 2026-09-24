@@ -518,7 +518,7 @@ components:
         quota_exceeded:
           type: boolean
           description: |
-            Present and `true` when the Free plan's monthly evaluation cap is reached (pricing ง11.2).
+            Present and `true` when the Free plan's monthly evaluation cap is reached (pricing ยง11.2).
             The signup was not scored or stored; `action` is `allow`. Upgrade to resume scoring.
         shadow_mode:
           type: boolean

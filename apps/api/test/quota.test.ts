@@ -24,7 +24,7 @@ async function evaluate(key: string, body: Record<string, unknown>) {
 const used = async (tenantId: string) => Number((await h.kv.get(quotaKey(tenantId, new Date(h.clock.now)))) ?? 0);
 
 describe('Free-plan monthly cap', () => {
-  it('counts scored evaluations, dry runs included, and scores normally under the cap', async () => {
+  it('counts stored evaluations, not dry runs, and scores normally under the cap', async () => {
     const { tenantId, secretKey } = h.org.live;
     const first = await evaluate(secretKey, { email: 'ann@gmail.com' });
     const dry = await evaluate(secretKey, { email: 'ann2@gmail.com', dry_run: true });
@@ -33,7 +33,7 @@ describe('Free-plan monthly cap', () => {
     expect(first.body).not.toHaveProperty('quota_exceeded');
     expect(first.warning).toBeUndefined();
     expect(dry.body.score).toEqual(expect.any(Number));
-    expect(await used(tenantId)).toBe(2);
+    expect(await used(tenantId)).toBe(1);
   });
 
   it('over the cap: 200, allow, score null, warning header, nothing stored', async () => {
@@ -55,6 +55,8 @@ describe('Free-plan monthly cap', () => {
     });
     expect(res.body.ruleset_version).toEqual(expect.any(String));
     expect(await used(tenantId)).toBe(2000);
+    const dry = await evaluate(secretKey, { email: 'ann3@gmail.com', dry_run: true });
+    expect(dry.body).toMatchObject({ score: null, quota_exceeded: true });
   });
 
   it('still validates input over the cap', async () => {
