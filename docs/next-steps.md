@@ -1,6 +1,6 @@
 # Next steps
 
-Status of the build and what to pick up next. Updated 25 September 2026, after billing, the Free-tier quota, observability, staging, the WAF and the dashboard follow-ups landed. Design decisions and deviations are logged in [15-architecture.md §15.16](15-architecture.md).
+Status of the build and what to pick up next. Updated 25 September 2026, after billing, the Free-tier quota, observability, staging, the WAF and the dashboard follow-ups landed. Design decisions and deviations are logged in [15-architecture.md §15.16](15-architecture.md). For planned against built, requirement by requirement, see [16-build-status.md](16-build-status.md).
 
 ## Built and verified
 
@@ -56,6 +56,10 @@ Verified on 25 September, and no longer open:
 5. **Email verification on dashboard sign-up.** Better Auth supports it, but it needs a transactional-email sub-processor, which has not been chosen.
 6. **Grafana boards and alert rules** for the exported metrics: enrichment latency and errors per step, cache hit rate, reference staleness.
 7. **Teams and roles** in the dashboard (deferred in docs/10).
+8. **Load test** against staging: 100 evaluations per second per tenant (NFR-1.4). Not measured yet.
+9. **Publish the SDKs** to npm (`@trialguard/sdk`, `@trialguard/node`) and PyPI (`trialguard`).
+10. **Test-mode input table** (FR-7.4): documented inputs with fixed scores for test keys.
+11. **Quickstart code blocks run in CI** (NFR-7.3). CI already runs the whole flow in a browser, but not the doc's own snippets.
 
 ## Open decisions for the team
 

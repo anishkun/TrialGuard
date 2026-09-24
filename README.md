@@ -40,6 +40,8 @@ New signup → collect signals → risk engine → 87% abuse probability → All
 
 | Document | Contents |
 |----------|----------|
+| [Build Status](docs/16-build-status.md) | What the MVP set out to build (scope §3, requirements §4, pricing §11.4) against what is built, requirement by requirement, and what is left |
+| [Next Steps](docs/next-steps.md) | What is verified, what still needs AWS or a Mac, and the build queue |
 | [Architecture & Tech Stack](docs/15-architecture.md) | TypeScript modular monolith (Fastify, PostgreSQL with row-level security, Valkey, BullMQ) on AWS `eu-central-1`; every MVP signal mapped to the open-source component it reuses (FingerprintJS v5 MIT, BotD, IPinfo Lite, X4BNet VPN lists, disposable-email lists, free CloudFront JA4); what we build ourselves and why (rule engine, linkage, token); `evaluate` latency budget; data model; licence register (no AGPL/SSPL/BSL); requirement traceability; scale path to cells, Citus, ClickHouse and learned scoring |
 
 ## Development
