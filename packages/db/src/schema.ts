@@ -29,6 +29,8 @@ export const tenants = pgTable('tenants', {
   evaluationsThisPeriod: integer('evaluations_this_period').notNull().default(0),
   periodResetAt: ts('period_reset_at').notNull(),
   tokenSecretRotatedAt: ts('token_secret_rotated_at'),
+  /** When the browser script first fetched a client token (migration 0004, onboarding checklist). */
+  firstClientTokenAt: ts('first_client_token_at'),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 

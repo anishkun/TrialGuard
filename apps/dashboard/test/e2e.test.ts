@@ -19,6 +19,7 @@ import { createPgliteDb } from '@trialguard/db/pglite';
 import { DATASETS, loadReferenceData } from '@trialguard/enrichment';
 import { buildApp } from '../../api/src/app.ts';
 import { MemoryKv } from '@trialguard/core';
+import { sdkSignals } from '../../api/test/harness.ts';
 
 const dashboardDir = fileURLToPath(new URL('..', import.meta.url));
 const built = existsSync(join(dashboardDir, '.next', 'BUILD_ID'));
@@ -35,6 +36,8 @@ describe.runIf(built && channel)('dashboard end to end', () => {
   let page: Page;
   let closeAll: () => Promise<void>;
   let testSecret = '';
+  let testPublishable = '';
+  let realToken = '';
   const signupIds: Record<string, string> = {};
 
   const shot = async (name: string) => {
@@ -115,6 +118,7 @@ describe.runIf(built && channel)('dashboard end to end', () => {
     await page.getByText('Copy your secret keys now').waitFor();
     const keys = await page.getByTestId('key-value').allTextContents();
     testSecret = keys.find((k) => k.startsWith('tg_sk_test_'))!;
+    testPublishable = keys.find((k) => k.startsWith('tg_pk_test_'))!;
     expect(testSecret).toMatch(/^tg_sk_test_[A-Za-z0-9]{32}$/);
     expect(keys.some((k) => k.startsWith('tg_sk_live_'))).toBe(true);
     expect(await page.locator('pre').first().textContent()).toContain('tg_pk_test_');
@@ -123,6 +127,27 @@ describe.runIf(built && channel)('dashboard end to end', () => {
     await page.getByRole('link', { name: 'Go to the dashboard' }).click();
     await page.waitForURL(`${site}/`);
     await page.getByText('No signups scored yet').waitFor();
+  });
+
+  it('the onboarding checklist ticks itself off as the browser script checks in', async () => {
+    const checklist = page.getByRole('region', { name: 'Get your first signup scored' });
+    const sdkStep = checklist.locator('li', { hasText: 'Add the script to your signup page' });
+    expect(await sdkStep.getAttribute('data-done')).toBe('false');
+    expect(await sdkStep.textContent()).toContain(testPublishable);
+    await shot('02b-checklist');
+
+    // What the browser SDK does on the signup page.
+    const res = await fetch(`${api}/v1/client-tokens`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${testPublishable}`, 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 Chrome/128.0' },
+      body: JSON.stringify(sdkSignals(crypto.randomUUID())),
+    });
+    expect(res.status).toBe(200);
+    realToken = ((await res.json()) as { client_token: string }).client_token;
+
+    // No reload: the page polls.
+    await sdkStep.getByText('The browser script has checked in.').waitFor({ timeout: 15_000 });
+    expect(await sdkStep.getAttribute('data-done')).toBe('true');
   });
 
   it('signups scored by the API appear, masked, with their reasons', async () => {
@@ -200,6 +225,37 @@ describe.runIf(built && channel)('dashboard end to end', () => {
     await page.getByText('Deleted 2 signups').waitFor();
     await page.goto(`${site}/signups/${signupIds.first}`);
     await page.getByText('Nothing here').waitFor();
+  });
+
+  it('exports the signup log as CSV on Growth, with emails masked', async () => {
+    await page.goto(`${site}/signups?action=restrict`);
+    const link = page.getByRole('link', { name: 'Export CSV' });
+    const href = await link.getAttribute('href');
+    expect(href).toBe('/signups/export?action=restrict');
+    const res = await page.request.get(`${site}/signups/export`);
+    expect(res.status()).toBe(200);
+    expect(res.headers()['content-type']).toContain('text/csv');
+    expect(res.headers()['content-disposition']).toMatch(/attachment; filename="trialguard-signups-test-\d{4}-\d{2}-\d{2}\.csv"/);
+    const csv = await res.text();
+    expect(csv.split('\r\n')[0]).toMatch(/^signup_id,created_at,external_user_id,email,score/);
+    // Alice's signups were deleted two steps ago; the disposable one remains, marked legit.
+    expect(csv).toContain(`${signupIds.disposable},`);
+    expect(csv).toContain(',x9***@tempmail.io,');
+    expect(csv).toContain('confirmed_legit');
+    expect(csv).not.toContain('x9f2@tempmail.io');
+    expect(csv).not.toContain('alice');
+  });
+
+  it('a forged browser token shows up under security events', async () => {
+    const [head, payload, sig] = realToken.split('.');
+    const tampered = `${head}.${payload}.${sig!.slice(0, -2)}${sig!.endsWith('AA') ? 'BB' : 'AA'}`;
+    const r = await evaluate(testSecret, { email: 'mallet@gmail.com', ip: '11.9.9.9', user_agent: 'UA', client_token: tampered });
+    expect(r.status).toBe(200);
+    await page.goto(`${site}/settings/security`);
+    await page.getByText('Forged browser token').first().waitFor();
+    // Two: this one, and the made-up token of the disposable signup in the second step.
+    expect(await page.locator('main').innerText()).toMatch(/Forged browser token\s*2 · last/);
+    await shot('07b-security');
   });
 
   it('plan and billing shows the plan and live usage, and no checkout without Stripe configured', async () => {

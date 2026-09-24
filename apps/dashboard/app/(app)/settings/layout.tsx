@@ -9,6 +9,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
           { href: '/settings', label: 'Scoring' },
           { href: '/settings/keys', label: 'API keys' },
           { href: '/settings/data', label: 'Allow-lists and data' },
+          { href: '/settings/security', label: 'Security events' },
           { href: '/settings/billing', label: 'Plan and billing' },
         ]}
       />

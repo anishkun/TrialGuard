@@ -3,9 +3,20 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { Tenancy, rowsOf, type TenantContext } from '@trialguard/core';
 import { encryptField, LocalKeyProvider } from '@trialguard/crypto';
-import { authUsers, signups, withTenant, type Db } from '@trialguard/db';
+import { authUsers, securityEvents, signups, tenants, withTenant, type Db } from '@trialguard/db';
 import { createPgliteDb } from '@trialguard/db/pglite';
-import { getOverview, getScoreHistogram, getSignup, listSignups, maskEmail } from '../lib/queries.ts';
+import {
+  csvCell,
+  exportSignupsCsv,
+  getOnboarding,
+  getOverview,
+  getScoreHistogram,
+  getSignup,
+  listSecurityEvents,
+  listSignups,
+  maskEmail,
+  parseFilters,
+} from '../lib/queries.ts';
 import {
   createOrganisation,
   deleteUserData,
@@ -129,6 +140,75 @@ describe('signups list', () => {
   it('masking handles odd input', () => {
     expect(maskEmail('a@b.co')).toBe('a***@b.co');
     expect(maskEmail(null)).toBeNull();
+  });
+});
+
+describe('CSV export (FR-6.7)', () => {
+  it('exports the filtered log newest first, emails masked, with reasons and linkage counts', async () => {
+    const { csv, rows, truncated } = await exportSignupsCsv(db, tenant, parseFilters({}));
+    const lines = csv.trimEnd().split('\r\n');
+    expect(lines[0]).toBe('signup_id,created_at,external_user_id,email,score,recommended_action,action,shadow_mode,status,reasons,linked_signups,ruleset_version');
+    expect(rows).toBe(3); // the 45-day-old signup is outside the default 30 days
+    expect(truncated).toBe(false);
+    expect(lines.map((l) => l.split(',')[0]).slice(1)).toEqual(['sg_B', 'sg_A', 'sg_C']);
+    const a = lines.find((l) => l.startsWith('sg_A'))!;
+    expect(a).toContain(',al***@gmail.com,92,restrict,allow,true,trial_active,LINK_EMAIL_NORMALIZED_EXPIRED_TRIAL(+50) EMAIL_PLUS_ALIAS(+10),0,2026-09-23.1');
+    expect(csv).not.toContain('alice+trial2@gmail.com');
+    expect(csv).not.toContain('sg_OTHER');
+
+    const filtered = await exportSignupsCsv(db, tenant, parseFilters({ action: 'verify', days: '90' }));
+    expect(filtered.rows).toBe(1);
+    expect(filtered.csv).toContain('sg_B');
+  });
+
+  it('neutralises spreadsheet formulas and quotes what needs quoting', () => {
+    expect(csvCell('=HYPERLINK("http://x")')).toBe(`"'=HYPERLINK(""http://x"")"`);
+    expect(csvCell('+1')).toBe("'+1");
+    expect(csvCell('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(csvCell('a,b')).toBe('"a,b"');
+    expect(csvCell(null)).toBe('');
+    expect(csvCell(new Date('2026-09-24T10:00:00Z'))).toBe('2026-09-24T10:00:00.000Z');
+  });
+
+  it('reads filters from the query string defensively', () => {
+    expect(parseFilters({ action: 'drop table', days: '9999', min: '-5', q: 'x'.repeat(500) })).toMatchObject({
+      action: undefined,
+      days: 30,
+      minScore: 0,
+      q: 'x'.repeat(200),
+    });
+  });
+});
+
+describe('onboarding checklist', () => {
+  it('ticks the SDK step when the API has recorded a client token, and the last step at the first signup', async () => {
+    const live = orgKeys.live.tenantId;
+    expect(await getOnboarding(db, live)).toEqual({ sdkInstalled: false, firstSignup: false });
+    await withTenant(db, live, (tx) => tx.update(tenants).set({ firstClientTokenAt: new Date() }));
+    expect(await getOnboarding(db, live)).toEqual({ sdkInstalled: true, firstSignup: false });
+    expect((await getOnboarding(db, tenant.id)).firstSignup).toBe(true);
+  });
+});
+
+describe('security events', () => {
+  it("counts this tenant's forged and foreign tokens, newest first", async () => {
+    await withTenant(db, tenant.id, (tx) =>
+      tx.insert(securityEvents).values([
+        { id: 'se_1', tenantId: tenant.id, kind: 'client_token_bad_signature', createdAt: new Date(Date.now() - 3600_000) },
+        { id: 'se_2', tenantId: tenant.id, kind: 'client_token_bad_signature' },
+        { id: 'se_3', tenantId: tenant.id, kind: 'client_token_wrong_tenant' },
+        { id: 'se_old', tenantId: tenant.id, kind: 'client_token_wrong_tenant', createdAt: new Date(Date.now() - 40 * 864e5) },
+      ]),
+    );
+    await withTenant(db, otherTenant.id, (tx) => tx.insert(securityEvents).values({ id: 'se_other', tenantId: otherTenant.id, kind: 'client_token_bad_signature' }));
+    const { counts, recent } = await listSecurityEvents(db, tenant.id, 30);
+    expect(counts.map((c) => [c.kind, c.count])).toEqual([
+      ['client_token_bad_signature', 2],
+      ['client_token_wrong_tenant', 1],
+    ]);
+    expect(recent.map((e) => e.id)).toEqual(expect.arrayContaining(['se_1', 'se_2', 'se_3']));
+    expect(recent.map((e) => e.id)).not.toContain('se_other');
+    expect(recent.at(-1)!.id).toBe('se_1');
   });
 });
 

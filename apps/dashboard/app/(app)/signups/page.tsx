@@ -3,7 +3,8 @@ import { ActionBadge, ScoreBar } from '@/components/evidence';
 import { Button, Input, Notice, Select } from '@/components/ui';
 import { requireContext } from '@/lib/context';
 import { num, STATUS_LABEL, timeAgo } from '@/lib/format';
-import { listSignups, type Action, type ListFilters, type Status } from '@/lib/queries';
+import { EXPORT_LIMIT, listSignups, parseFilters, type Action, type Status } from '@/lib/queries';
+import { PLAN_FEATURES } from '@trialguard/core';
 import { getDb } from '@/lib/server';
 
 export const metadata = { title: 'Signups' };
@@ -16,14 +17,8 @@ const STATUSES = Object.keys(STATUS_LABEL) as Status[];
 export default async function Signups({ searchParams }: { searchParams: Promise<Params> }) {
   const ctx = await requireContext();
   const p = await searchParams;
-  const filters: ListFilters = {
-    action: ACTIONS.includes(p.action as Action) ? (p.action as Action) : undefined,
-    status: STATUSES.includes(p.status as Status) ? (p.status as Status) : undefined,
-    minScore: Math.min(100, Math.max(0, Number(p.min) || 0)),
-    days: [7, 30, 90, 365].includes(Number(p.days)) ? Number(p.days) : 30,
-    q: p.q?.slice(0, 200),
-    page: Math.max(1, Number(p.page) || 1),
-  };
+  const filters = parseFilters(p);
+  const canExport = PLAN_FEATURES[ctx.tenant.plan].csvExport;
   const result = await listSignups(getDb(), ctx.tenant, filters);
   const qs = (patch: Record<string, string | number | undefined>) => {
     const merged = { ...p, deleted: undefined, ...patch };
@@ -34,12 +29,25 @@ export default async function Signups({ searchParams }: { searchParams: Promise<
     );
     return `/signups?${s.toString()}`;
   };
+  const exportHref = qs({ page: undefined }).replace('/signups?', '/signups/export?');
 
   return (
     <div className="grid gap-6">
       <div className="flex items-baseline justify-between">
         <h1>Signups</h1>
-        <p className="text-sm text-ink-soft">{num(result.total)} in the last {filters.days} days</p>
+        <div className="flex flex-wrap items-baseline gap-4">
+          <p className="text-sm text-ink-soft">{num(result.total)} in the last {filters.days} days</p>
+          {canExport ? (
+            // A plain link: the route answers with a file, not a page.
+            <a href={exportHref} download className="text-sm font-semibold underline" title={`Up to ${num(EXPORT_LIMIT)} rows, with these filters`}>
+              Export CSV
+            </a>
+          ) : (
+            <span className="text-sm text-ink-faint" title="Available on the Growth plan and above">
+              CSV export: Growth plan
+            </span>
+          )}
+        </div>
       </div>
 
       {p.deleted && <Notice tone="ok">Signup deleted, with every signal stored for it.</Notice>}

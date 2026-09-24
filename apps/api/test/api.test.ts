@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { tenants, withTenant } from '@trialguard/db';
 import { CHROME_MAC, createHarness, sdkSignals, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -108,6 +109,20 @@ describe('evaluate: the happy path', () => {
     expect(body.signals.device).toMatchObject({ sdk_present: true, device_id_source: 'sdk', headless: false });
     expect(body.signals.behaviour).toMatchObject({ time_to_submit_ms: 20_000, token_ip_match: true });
     expect(body.signals.network).toMatchObject({ ip_class: 'unknown' });
+  });
+});
+
+describe('onboarding', () => {
+  it('records when the browser script first fetched a token, once', async () => {
+    const tenantId = h.other.test.tenantId; // no other test uses this tenant's publishable key
+    const firstAt = async () =>
+      (await withTenant(h.db, tenantId, (tx) => tx.select({ at: tenants.firstClientTokenAt }).from(tenants)))[0]!.at;
+    expect(await firstAt()).toBeNull();
+    await getToken(randomUUID(), { key: h.other.test.publishableKey, interact: false });
+    await expect.poll(firstAt).toBeInstanceOf(Date);
+    const at = await firstAt();
+    await getToken(randomUUID(), { key: h.other.test.publishableKey, interact: false });
+    expect(await firstAt()).toEqual(at);
   });
 });
 

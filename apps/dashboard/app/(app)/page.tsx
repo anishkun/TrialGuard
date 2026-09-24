@@ -1,9 +1,11 @@
 import Link from 'next/link';
+import { OnboardingChecklist } from '@/components/onboarding-checklist';
 import { PerDayChart } from '@/components/per-day-chart';
-import { LinkButton, Notice, Section } from '@/components/ui';
+import { LinkButton, Section } from '@/components/ui';
 import { requireContext } from '@/lib/context';
 import { num, pct } from '@/lib/format';
-import { getOverview } from '@/lib/queries';
+import { listKeys } from '@/lib/mutations';
+import { getOnboarding, getOverview } from '@/lib/queries';
 import { getDb } from '@/lib/server';
 
 export const metadata = { title: 'Overview' };
@@ -18,6 +20,8 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const s = ctx.tenant.settings;
   const shadow = s.shadow_mode || !ctx.tenant.enforcement;
   const cost = o.restrict * s.per_trial_cost;
+  const onboarding = o.hasAnySignup ? null : await getOnboarding(getDb(), ctx.tenant.id);
+  const publishable = onboarding ? (await listKeys(getDb(), ctx.tenant.id)).find((k) => k.kind === 'publishable')?.display ?? null : null;
 
   return (
     <div className="grid gap-8">
@@ -58,15 +62,13 @@ export default async function Overview({ searchParams }: { searchParams: Promise
         </div>
       )}
 
-      {!o.hasAnySignup && (
-        <Notice>
-          No signups scored yet. Call <code className="font-mono">POST /v1/signups/evaluate</code> with your {ctx.mode} secret key and the
-          result appears here within seconds. Your keys are under{' '}
-          <Link className="font-semibold underline" href="/settings/keys">
-            Settings, API keys
-          </Link>
-          .
-        </Notice>
+      {onboarding && (
+        <OnboardingChecklist
+          mode={ctx.mode}
+          sdkInstalled={onboarding.sdkInstalled}
+          publishableKey={publishable}
+          apiBase={process.env.TG_PUBLIC_API_BASE ?? 'https://api.trialguard.dev'}
+        />
       )}
 
       <dl className="grid grid-cols-2 border-y border-rule md:grid-cols-4">

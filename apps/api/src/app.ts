@@ -109,6 +109,20 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const limits = deps.rateLimits ?? { evaluatePerMinute: 6000, clientTokensPerIpPerMinute: 30 };
   const perTenant = (req: FastifyRequest) => req.tenant?.id ?? req.ip;
 
+  // The dashboard's onboarding checklist ticks "SDK installed" off this. Written once per tenant
+  // and remembered per process, so the browser endpoint does no database write after the first.
+  const firstTokenMarked = new Set<string>();
+  const markFirstClientToken = (tenantId: string) => {
+    if (firstTokenMarked.has(tenantId)) return;
+    firstTokenMarked.add(tenantId);
+    withTenant(deps.db, tenantId, (tx) =>
+      tx.execute(sql`update tenants set first_client_token_at = now() where id = ${tenantId} and first_client_token_at is null`),
+    ).catch((err) => {
+      firstTokenMarked.delete(tenantId);
+      app.log.warn({ err, tenant: tenantId }, 'could not record the first client token');
+    });
+  };
+
   // --- Browser-facing endpoints (publishable key, CORS) ---
   await app.register(
     async (browser) => {
@@ -122,13 +136,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         },
         async (req) => {
           const ja4 = req.headers['cloudfront-viewer-ja4-fingerprint'];
-          return issueClientToken(
+          const issued = await issueClientToken(
             deps.kv,
             req.tenant,
             req.body,
             { ip: req.ip, userAgent: req.headers['user-agent'] ?? '', ja4: typeof ja4 === 'string' ? ja4 : null },
             now().getTime(),
           );
+          markFirstClientToken(req.tenant.id);
+          return issued;
         },
       );
 

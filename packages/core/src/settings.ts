@@ -76,10 +76,12 @@ export const PLAN_FEATURES: Record<
     maxRetentionDays: number;
     /** Hard monthly cap per tenant; over it the API returns an unscored `allow`. `null`: overage bills instead. */
     evaluationCap: number | null;
+    /** Signup log as CSV from the dashboard (FR-6.7). */
+    csvExport: boolean;
   }
 > = {
-  free: { enforcement: false, allowlists: false, maxRetentionDays: 30, evaluationCap: 2000 },
-  starter: { enforcement: true, allowlists: true, maxRetentionDays: 90, evaluationCap: null },
-  growth: { enforcement: true, allowlists: true, maxRetentionDays: 180, evaluationCap: null },
-  scale: { enforcement: true, allowlists: true, maxRetentionDays: 365, evaluationCap: null },
+  free: { enforcement: false, allowlists: false, maxRetentionDays: 30, evaluationCap: 2000, csvExport: false },
+  starter: { enforcement: true, allowlists: true, maxRetentionDays: 90, evaluationCap: null, csvExport: false },
+  growth: { enforcement: true, allowlists: true, maxRetentionDays: 180, evaluationCap: null, csvExport: true },
+  scale: { enforcement: true, allowlists: true, maxRetentionDays: 365, evaluationCap: null, csvExport: true },
 };

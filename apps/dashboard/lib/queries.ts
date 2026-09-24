@@ -1,7 +1,7 @@
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import type { TenantContext } from '@trialguard/core';
 import { decryptField } from '@trialguard/crypto';
-import { feedback, signupIdentifiers, signups, withTenant, type Db } from '@trialguard/db';
+import { feedback, securityEvents, signupIdentifiers, signups, tenants, withTenant, type Db } from '@trialguard/db';
 import { hashIdentifier, normaliseEmail } from '@trialguard/linkage';
 
 /**
@@ -164,27 +164,46 @@ export interface SignupRow {
 
 export const PAGE_SIZE = 25;
 
+const ACTIONS: Action[] = ['allow', 'verify', 'restrict'];
+const STATUSES: Status[] = ['trial_active', 'trial_expired', 'converted_to_paid', 'confirmed_abuse', 'confirmed_legit'];
+
+/** Query-string filters, validated: the list page and the CSV export read them the same way. */
+export function parseFilters(p: Record<string, string | undefined>): ListFilters {
+  return {
+    action: ACTIONS.includes(p.action as Action) ? (p.action as Action) : undefined,
+    status: STATUSES.includes(p.status as Status) ? (p.status as Status) : undefined,
+    minScore: Math.min(100, Math.max(0, Number(p.min) || 0)),
+    days: [7, 30, 90, 365].includes(Number(p.days)) ? Number(p.days) : 30,
+    q: p.q?.slice(0, 200),
+    page: Math.max(1, Number(p.page) || 1),
+  };
+}
+
+function listWhere(tenant: TenantContext, f: ListFilters): SQL | undefined {
+  const where: SQL[] = [sql`${signups.createdAt} > now() - make_interval(days => ${f.days ?? 30})`];
+  if (f.action) where.push(eq(signups.recommendedAction, f.action));
+  if (f.minScore) where.push(sql`${signups.score} >= ${f.minScore}`);
+  if (f.status) where.push(sql`${effectiveStatus} = ${f.status}`);
+  const q = f.q?.trim();
+  if (q) {
+    // Signup id, your user id, or an email — matched on the normalised hash, never by decrypting.
+    const email = q.includes('@') ? normaliseEmail(q) : null;
+    if (email) {
+      const hash = hashIdentifier(tenant.salt, 'email_normalized', email.normalized);
+      where.push(
+        sql`${signups.id} in (select ${signupIdentifiers.signupId} from ${signupIdentifiers} where ${signupIdentifiers.kind} = 'email_normalized' and ${signupIdentifiers.hash} = ${hash})`,
+      );
+    } else {
+      where.push(sql`(${signups.id} = ${q} or ${signups.externalUserId} = ${q})`);
+    }
+  }
+  return and(...where);
+}
+
 export async function listSignups(db: Db, tenant: TenantContext, f: ListFilters): Promise<{ rows: SignupRow[]; total: number; page: number; pages: number }> {
   const page = Math.max(1, f.page ?? 1);
   return withTenant(db, tenant.id, async (tx) => {
-    const where: SQL[] = [sql`${signups.createdAt} > now() - make_interval(days => ${f.days ?? 30})`];
-    if (f.action) where.push(eq(signups.recommendedAction, f.action));
-    if (f.minScore) where.push(sql`${signups.score} >= ${f.minScore}`);
-    if (f.status) where.push(sql`${effectiveStatus} = ${f.status}`);
-    const q = f.q?.trim();
-    if (q) {
-      // Signup id, your user id, or an email — matched on the normalised hash, never by decrypting.
-      const email = q.includes('@') ? normaliseEmail(q) : null;
-      if (email) {
-        const hash = hashIdentifier(tenant.salt, 'email_normalized', email.normalized);
-        where.push(
-          sql`${signups.id} in (select ${signupIdentifiers.signupId} from ${signupIdentifiers} where ${signupIdentifiers.kind} = 'email_normalized' and ${signupIdentifiers.hash} = ${hash})`,
-        );
-      } else {
-        where.push(sql`(${signups.id} = ${q} or ${signups.externalUserId} = ${q})`);
-      }
-    }
-    const cond = and(...where);
+    const cond = listWhere(tenant, f);
     const [{ n }] = (await tx.select({ n: sql<number>`count(*)::int` }).from(signups).where(cond)) as [{ n: number }];
     const found = await tx
       .select({
@@ -218,6 +237,132 @@ export async function listSignups(db: Db, tenant: TenantContext, f: ListFilters)
         };
       }),
     };
+  });
+}
+
+// --- CSV export (FR-6.7, Growth and Scale) ------------------------------------------------------------
+
+export const EXPORT_LIMIT = 50_000;
+
+const CSV_COLUMNS = [
+  'signup_id',
+  'created_at',
+  'external_user_id',
+  'email',
+  'score',
+  'recommended_action',
+  'action',
+  'shadow_mode',
+  'status',
+  'reasons',
+  'linked_signups',
+  'ruleset_version',
+] as const;
+
+/**
+ * One cell. Quoted when needed, and a leading = + - @ (or tab/CR) is neutralised so a spreadsheet
+ * never evaluates it as a formula: metadata and user ids come from end users (CSV injection).
+ */
+export function csvCell(value: unknown): string {
+  let v = value === null || value === undefined ? '' : value instanceof Date ? value.toISOString() : String(value);
+  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+  return /[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
+}
+
+/**
+ * The filtered signup log, newest first, up to EXPORT_LIMIT rows. Emails stay masked as on screen:
+ * join on `external_user_id` (your own id) instead, so a stolen dashboard session cannot export
+ * raw addresses in bulk.
+ */
+export async function exportSignupsCsv(db: Db, tenant: TenantContext, f: ListFilters): Promise<{ csv: string; rows: number; truncated: boolean }> {
+  return withTenant(db, tenant.id, async (tx) => {
+    const found = await tx
+      .select({
+        id: signups.id,
+        createdAt: signups.createdAt,
+        externalUserId: signups.externalUserId,
+        emailEnc: signups.emailEnc,
+        score: signups.score,
+        recommendedAction: signups.recommendedAction,
+        action: signups.action,
+        shadowMode: signups.shadowMode,
+        status: effectiveStatus,
+        reasons: signups.reasons,
+        linkedSignups: signups.linkedSignups,
+        rulesetVersion: signups.rulesetVersion,
+      })
+      .from(signups)
+      .where(listWhere(tenant, f))
+      .orderBy(desc(signups.createdAt), desc(signups.id))
+      .limit(EXPORT_LIMIT + 1);
+    const truncated = found.length > EXPORT_LIMIT;
+    const lines = [CSV_COLUMNS.join(',')];
+    for (const r of found.slice(0, EXPORT_LIMIT)) {
+      const reasons = (r.reasons as StoredReason[]).filter((x) => x.points !== 0).map((x) => `${x.code}(${x.points > 0 ? '+' : ''}${x.points})`);
+      lines.push(
+        [
+          r.id,
+          r.createdAt,
+          r.externalUserId,
+          maskEmail(decryptEmail(tenant, r.id, r.emailEnc)),
+          r.score,
+          r.recommendedAction,
+          r.action,
+          r.shadowMode,
+          r.status,
+          reasons.join(' '),
+          (r.linkedSignups as unknown[]).length,
+          r.rulesetVersion,
+        ]
+          .map(csvCell)
+          .join(','),
+      );
+    }
+    return { csv: `${lines.join('\r\n')}\r\n`, rows: Math.min(found.length, EXPORT_LIMIT), truncated };
+  });
+}
+
+// --- Onboarding checklist (docs/10 "Onboarding flow") -------------------------------------------------
+
+export interface OnboardingStatus {
+  /** The browser script has fetched a client token for this tenant. */
+  sdkInstalled: boolean;
+  firstSignup: boolean;
+}
+
+export async function getOnboarding(db: Db, tenantId: string): Promise<OnboardingStatus> {
+  return withTenant(db, tenantId, async (tx) => {
+    const [t] = await tx.select({ at: tenants.firstClientTokenAt }).from(tenants).where(eq(tenants.id, tenantId));
+    const [any] = await tx.select({ id: signups.id }).from(signups).limit(1);
+    return { sdkInstalled: !!t?.at, firstSignup: !!any };
+  });
+}
+
+// --- Security events (forged and foreign browser tokens) ----------------------------------------------
+
+export interface SecurityEventRow {
+  id: string;
+  kind: string;
+  createdAt: Date;
+}
+
+export async function listSecurityEvents(
+  db: Db,
+  tenantId: string,
+  days = 30,
+): Promise<{ counts: { kind: string; count: number; last: Date }[]; recent: SecurityEventRow[] }> {
+  return withTenant(db, tenantId, async (tx) => {
+    const since = sql`now() - make_interval(days => ${days})`;
+    const counts = rows<{ kind: string; count: number; last: Date | string }>(
+      await tx.execute(sql`select kind, count(*)::int as count, max(created_at) as last from security_events where created_at > ${since} group by kind order by 2 desc`),
+    ).map((c) => ({ ...c, last: new Date(c.last) }));
+    const recent = await tx
+      .select({ id: securityEvents.id, kind: securityEvents.kind, createdAt: securityEvents.createdAt })
+      .from(securityEvents)
+      .where(sql`${securityEvents.createdAt} > ${since}`)
+      .orderBy(desc(securityEvents.createdAt))
+      .limit(50);
+    return { counts, recent };
   });
 }
 
