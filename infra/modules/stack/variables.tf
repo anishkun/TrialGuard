@@ -1,12 +1,6 @@
-variable "region" {
-  description = "Single disclosed region (NFR-4.5). EU by default; switching to us-east-1 is this one value."
-  type        = string
-  default     = "eu-central-1"
-}
-
 variable "environment" {
-  type    = string
-  default = "prod"
+  description = "prod or staging: names every resource (trialguard-<environment>-…)."
+  type        = string
 }
 
 variable "domain" {
@@ -71,4 +65,66 @@ variable "stripe_meter_event" {
   description = "event_name of the Stripe billing meter the overage prices use."
   type        = string
   default     = "trialguard_evaluations"
+}
+
+# --- Sizes (envs/staging passes smaller ones) --------------------------------------------------------
+
+variable "api_cpu" {
+  type    = number
+  default = 512
+}
+
+variable "api_memory" {
+  type    = number
+  default = 1024
+}
+
+variable "db_instance_class" {
+  type    = string
+  default = "db.t4g.medium"
+}
+
+variable "cache_node_type" {
+  type    = string
+  default = "cache.t4g.small"
+}
+
+variable "deletion_protection" {
+  description = "Protect the database from deletion. Off in staging so it can be torn down."
+  type        = bool
+  default     = true
+}
+
+variable "waf" {
+  description = "WAF web ACLs on the API and dashboard distributions."
+  type        = bool
+  default     = true
+}
+
+# --- Observability ------------------------------------------------------------------------------------
+
+variable "otel_endpoint" {
+  description = "OTLP/HTTP endpoint for metrics and traces, e.g. Grafana Cloud's https://otlp-gateway-<zone>.grafana.net/otlp. Empty: no export."
+  type        = string
+  default     = ""
+}
+
+variable "otel_headers" {
+  description = "OTEL_EXPORTER_OTLP_HEADERS, e.g. \"Authorization=Basic <base64 instance:token>\"."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "sentry_dsn" {
+  description = "DSN of the error tracker: GlitchTip or Sentry (same SDK). Empty: errors are only logged."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "alarm_email" {
+  description = "Address subscribed to the alarm topic (confirm the subscription email). Empty: subscribe something else to the alarms_topic output."
+  type        = string
+  default     = ""
 }

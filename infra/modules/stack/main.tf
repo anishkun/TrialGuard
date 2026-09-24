@@ -1,27 +1,15 @@
-# TrialGuard production, single region (docs/15-architecture.md §15.10). See infra/README.md.
+# One TrialGuard environment, single region (docs/15-architecture.md §15.10). Called by
+# envs/prod and envs/staging with their own sizes. See infra/README.md.
 
 terraform {
   required_version = ">= 1.8"
   required_providers {
-    aws    = { source = "hashicorp/aws", version = "~> 6.0" }
+    aws = {
+      source                = "hashicorp/aws"
+      version               = "~> 6.0"
+      configuration_aliases = [aws.us_east_1]
+    }
     random = { source = "hashicorp/random", version = "~> 3.6" }
-  }
-  # Partial configuration: `tofu init -backend-config=backend.hcl` (bucket, key, region, use_lockfile).
-  backend "s3" {}
-}
-
-provider "aws" {
-  region = var.region
-  default_tags {
-    tags = { Project = "trialguard", Environment = var.environment, ManagedBy = "opentofu" }
-  }
-}
-
-provider "aws" {
-  alias  = "us_east_1"
-  region = "us-east-1"
-  default_tags {
-    tags = { Project = "trialguard", Environment = var.environment, ManagedBy = "opentofu" }
   }
 }
 
@@ -35,7 +23,7 @@ data "aws_route53_zone" "this" {
 }
 
 module "network" {
-  source = "../../modules/network"
+  source = "../network"
   name   = local.name
 }
 
@@ -94,12 +82,15 @@ resource "aws_vpc_security_group_egress_rule" "app" {
 }
 
 module "data" {
-  source                    = "../../modules/data"
+  source                    = "../data"
   name                      = local.name
   vpc_id                    = module.network.vpc_id
   private_subnet_ids        = module.network.private_subnet_ids
   client_security_group_ids = [aws_security_group.app.id]
   multi_az                  = var.multi_az
+  db_instance_class         = var.db_instance_class
+  cache_node_type           = var.cache_node_type
+  deletion_protection       = var.deletion_protection
 }
 
 # --- Images -------------------------------------------------------------------------------------------------------
@@ -147,6 +138,8 @@ locals {
     { "valkey-url" = module.data.valkey_url, "better-auth-secret" = random_password.auth.result },
     var.ipinfo_token == "" ? {} : { "ipinfo-token" = var.ipinfo_token },
     var.stripe_secret_key == "" ? {} : { "stripe-secret-key" = var.stripe_secret_key, "stripe-webhook-secret" = var.stripe_webhook_secret },
+    var.otel_headers == "" ? {} : { "otel-headers" = var.otel_headers },
+    var.sentry_dsn == "" ? {} : { "sentry-dsn" = var.sentry_dsn },
   )
   # Billing is on when a Stripe key is set. The dashboard also needs the prices to offer checkout.
   stripe_secrets = var.stripe_secret_key == "" ? [] : ["stripe-secret-key", "stripe-webhook-secret"]
@@ -172,6 +165,17 @@ resource "aws_secretsmanager_secret_version" "this" {
 
 locals {
   secret = { for k, s in aws_secretsmanager_secret.this : k => s.arn }
+
+  # Telemetry for every service (packages/telemetry): OTLP export and error reporting, each only
+  # when configured. TG_RELEASE tags errors with the deployed image.
+  observability_env = merge(
+    { TG_ENVIRONMENT = var.environment, TG_RELEASE = var.image_tag },
+    var.otel_endpoint == "" ? {} : { OTEL_EXPORTER_OTLP_ENDPOINT = var.otel_endpoint },
+  )
+  observability_secrets = merge(
+    nonsensitive(var.otel_headers != "") ? { OTEL_EXPORTER_OTLP_HEADERS = local.secret["otel-headers"] } : {},
+    nonsensitive(var.sentry_dsn != "") ? { SENTRY_DSN = local.secret["sentry-dsn"] } : {},
+  )
 }
 
 # --- Load balancer -------------------------------------------------------------------------------------------------
@@ -288,11 +292,12 @@ resource "aws_route53_record" "origin" {
 }
 
 module "edge" {
-  source    = "../../modules/edge"
+  source    = "../edge"
   providers = { aws = aws, aws.us_east_1 = aws.us_east_1 }
   name      = local.name
   domain    = var.domain
   zone_id   = data.aws_route53_zone.this.zone_id
+  waf       = var.waf
   alb_origins = {
     api = "origin-api.${var.domain}"
     app = "origin-app.${var.domain}"
@@ -369,34 +374,34 @@ locals {
 }
 
 module "api" {
-  source             = "../../modules/service"
+  source             = "../service"
   name               = "${local.name}-api"
   cluster_arn        = local.service_common.cluster_arn
   cluster_name       = local.service_common.cluster_name
   subnet_ids         = local.service_common.subnet_ids
   security_group_ids = local.service_common.security_group_ids
   image              = local.images.api
-  cpu                = 512
-  memory             = 1024
+  cpu                = var.api_cpu
+  memory             = var.api_memory
   desired_count      = var.api_min_tasks
   autoscale_max      = var.api_max_tasks
   port               = 8080
   target_group_arn   = aws_lb_target_group.api.arn
-  environment = {
+  environment = merge({
     NODE_ENV            = "production"
     LOG_LEVEL           = "info"
     TRUST_PROXY         = "2" # CloudFront, then the load balancer
     TG_DATA_DIR         = "/tmp/reference"
     TG_REFERENCE_BUCKET = module.data.reference_bucket
     TG_KMS_KEY_ID       = module.data.tenant_key_arn
-  }
-  secrets          = { DATABASE_URL = local.secret["database-url-api"], VALKEY_URL = local.secret["valkey-url"] }
-  secret_arns      = [local.secret["database-url-api"], local.secret["valkey-url"]]
+  }, local.observability_env)
+  secrets          = merge({ DATABASE_URL = local.secret["database-url-api"], VALKEY_URL = local.secret["valkey-url"] }, local.observability_secrets)
+  secret_arns      = concat([local.secret["database-url-api"], local.secret["valkey-url"]], values(local.observability_secrets))
   task_policy_json = data.aws_iam_policy_document.api.json
 }
 
 module "worker" {
-  source             = "../../modules/service"
+  source             = "../service"
   name               = "${local.name}-worker"
   cluster_arn        = local.service_common.cluster_arn
   cluster_name       = local.service_common.cluster_name
@@ -406,18 +411,20 @@ module "worker" {
   cpu                = 256
   memory             = 512
   desired_count      = 1
-  environment = {
+  environment = merge({
     NODE_ENV            = "production"
     TG_DATA_DIR         = "/tmp/reference"
     TG_REFERENCE_BUCKET = module.data.reference_bucket
     STRIPE_METER_EVENT  = var.stripe_meter_event
-  }
+  }, local.observability_env)
   secrets = merge(
+    local.observability_secrets,
     { DATABASE_URL = local.secret["database-url-worker"], VALKEY_URL = local.secret["valkey-url"] },
     var.ipinfo_token == "" ? {} : { IPINFO_TOKEN = local.secret["ipinfo-token"] },
     var.stripe_secret_key == "" ? {} : { STRIPE_SECRET_KEY = local.secret["stripe-secret-key"] },
   )
   secret_arns = concat(
+    values(local.observability_secrets),
     [local.secret["database-url-worker"], local.secret["valkey-url"]],
     var.ipinfo_token == "" ? [] : [local.secret["ipinfo-token"]],
     var.stripe_secret_key == "" ? [] : [local.secret["stripe-secret-key"]],
@@ -426,7 +433,7 @@ module "worker" {
 }
 
 module "dashboard" {
-  source             = "../../modules/service"
+  source             = "../service"
   name               = "${local.name}-dashboard"
   cluster_arn        = local.service_common.cluster_arn
   cluster_name       = local.service_common.cluster_name
@@ -444,12 +451,14 @@ module "dashboard" {
     TG_PUBLIC_API_BASE = "https://api.${var.domain}"
     TG_DOCS_URL        = "https://docs.${var.domain}"
     TG_KMS_KEY_ID      = module.data.tenant_key_arn
-  }, local.stripe_prices)
+  }, local.stripe_prices, local.observability_env)
   secrets = merge(
+    local.observability_secrets,
     { DATABASE_URL = local.secret["database-url-dashboard"], BETTER_AUTH_SECRET = local.secret["better-auth-secret"] },
     var.stripe_secret_key == "" ? {} : { STRIPE_SECRET_KEY = local.secret["stripe-secret-key"], STRIPE_WEBHOOK_SECRET = local.secret["stripe-webhook-secret"] },
   )
   secret_arns = concat(
+    values(local.observability_secrets),
     [local.secret["database-url-dashboard"], local.secret["better-auth-secret"]],
     [for s in local.stripe_secrets : local.secret[s]],
   )
@@ -459,7 +468,7 @@ module "dashboard" {
 # One-off: `aws ecs run-task` with this task definition before each deploy (infra/README.md).
 # Applies migrations as the owner, then creates or updates the three service login roles.
 module "migrate" {
-  source             = "../../modules/service"
+  source             = "../service"
   name               = "${local.name}-migrate"
   cluster_arn        = local.service_common.cluster_arn
   cluster_name       = local.service_common.cluster_name

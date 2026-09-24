@@ -235,3 +235,12 @@ output "reference_bucket" {
 output "reference_bucket_arn" {
   value = aws_s3_bucket.reference.arn
 }
+
+output "db_identifier" {
+  value = aws_db_instance.this.identifier
+}
+
+output "valkey_primary_node_id" {
+  description = "Cache cluster id of the first node, which holds the primary at creation."
+  value       = "${aws_elasticache_replication_group.this.replication_group_id}-001"
+}

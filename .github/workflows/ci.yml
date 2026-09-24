@@ -55,10 +55,11 @@ jobs:
         with:
           tofu_version: 1.12.6
       - run: tofu fmt -recursive -check infra
-      - run: tofu init -backend=false -input=false
-        working-directory: infra/envs/prod
-      - run: tofu validate
-        working-directory: infra/envs/prod
+      - name: Validate prod and staging
+        run: |
+          for env in prod staging; do
+            (cd infra/envs/$env && tofu init -backend=false -input=false -lockfile=readonly && tofu validate)
+          done
 
   images:
     runs-on: ubuntu-latest

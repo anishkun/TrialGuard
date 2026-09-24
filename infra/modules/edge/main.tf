@@ -102,6 +102,7 @@ resource "aws_cloudfront_distribution" "alb" {
   price_class     = "PriceClass_100"
   http_version    = "http2and3"
   is_ipv6_enabled = true
+  web_acl_id      = var.waf ? aws_wafv2_web_acl.edge[each.key].arn : null
 
   origin {
     origin_id   = "alb"

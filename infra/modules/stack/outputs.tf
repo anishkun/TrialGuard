@@ -35,3 +35,8 @@ output "urls" {
     docs = "https://docs.${var.domain}"
   }
 }
+
+output "alarms_topic" {
+  description = "SNS topic every CloudWatch alarm notifies (subscribe chat or paging here)."
+  value       = aws_sns_topic.alarms.arn
+}
