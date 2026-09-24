@@ -47,11 +47,19 @@ describe('IpRangeSet', () => {
 
   // Guards against an accidental linear scan (≈ 5·10⁸ comparisons, i.e. seconds), not a benchmark:
   // binary search does this in tens of ms locally, and shared CI runners are several times slower.
-  it('is fast on large sets (binary search, not a scan)', () => {
-    const big = IpRangeSet.from(Array.from({ length: 50_000 }, (_, i) => `${(i >> 8) & 255}.${i & 255}.${i % 7}.0/24`));
-    const start = performance.now();
-    for (let i = 0; i < 10_000; i++) big.has(`${i & 255}.${(i >> 3) & 255}.3.9`);
-    expect(performance.now() - start).toBeLessThan(1500);
+  // Relative, not absolute: CI runners share CPU with every other package's tests, so a wall-clock
+  // budget flakes. With 100x more ranges, binary search costs ~1.7x more per lookup; a scan, ~100x.
+  it('is fast on large sets (binary search, not a scan)', { timeout: 60_000 }, () => {
+    const ranges = (n: number) => IpRangeSet.from(Array.from({ length: n }, (_, i) => `${(i >> 8) & 255}.${i & 255}.${i % 7}.0/24`));
+    const time = (set: IpRangeSet) => {
+      const start = performance.now();
+      for (let round = 0; round < 3; round++) for (let i = 0; i < 10_000; i++) set.has(`${i & 255}.${(i >> 3) & 255}.3.9`);
+      return performance.now() - start;
+    };
+    const small = ranges(500);
+    const big = ranges(50_000);
+    time(small); // warm up the JIT on the same code path
+    expect(time(big) / time(small)).toBeLessThan(10);
   });
 });
 
