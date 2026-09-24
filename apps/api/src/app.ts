@@ -142,12 +142,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       schema: { body: { $ref: 'EvaluateRequest#' } },
       config: { auth: 'secret', rateLimit: { max: limits.evaluatePerMinute, timeWindow: 60_000, keyGenerator: perTenant } },
     },
-    async (req) => {
+    async (req, reply) => {
       const key = req.headers['idempotency-key'];
       if (key !== undefined && (key.length === 0 || key.length > 255)) {
         throw new ApiError(400, 'invalid_request', 'Idempotency-Key must be 1–255 characters', 'Idempotency-Key');
       }
-      return evaluateSignup(evalDeps, req.tenant, req.body, key);
+      const result = await evaluateSignup(evalDeps, req.tenant, req.body, key);
+      if (result.quota_exceeded) reply.header('TrialGuard-Warning', 'quota_exceeded');
+      return result;
     },
   );
 

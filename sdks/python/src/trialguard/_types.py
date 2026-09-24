@@ -68,7 +68,7 @@ class EvaluateResult:
 
     action: Action
     recommended_action: Action
-    #: 0–100, or ``None`` when the SDK failed open.
+    #: 0–100, or ``None`` when the SDK failed open or the Free-plan quota is exceeded.
     score: Optional[int]
     #: ``None`` for dry runs and when the SDK failed open.
     signup_id: Optional[str]
@@ -81,6 +81,8 @@ class EvaluateResult:
     signals: Dict[str, Any] = field(default_factory=dict)
     ruleset_version: Optional[str] = None
     evaluated_at: Optional[str] = None
+    #: True when the Free plan's monthly cap is reached: not scored or stored, ``action`` is ``allow``.
+    quota_exceeded: bool = False
     failed_open: bool = False
     error: Optional[TrialGuardError] = None
 
@@ -111,6 +113,7 @@ class EvaluateResult:
             signals=data.get("signals") or {},
             ruleset_version=data.get("ruleset_version"),
             evaluated_at=data.get("evaluated_at"),
+            quota_exceeded=bool(data.get("quota_exceeded", False)),
         )
 
     @classmethod

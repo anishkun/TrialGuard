@@ -2,12 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { encryptField, newId } from '@trialguard/crypto';
 import { securityEvents, signupIdentifiers, signups, withTenant, type Db } from '@trialguard/db';
-import { decide, evaluate as runEngine, type EngineResult, type Link, type Signals } from '@trialguard/engine';
+import { CURRENT_RULESET_VERSION, decide, evaluate as runEngine, type EngineResult, type Link, type Signals } from '@trialguard/engine';
 import { geoTzMismatch, ipClassOf, isHeadless, type IpIntel, type IpIntelProvider, type MxResolver, type ReferenceData } from '@trialguard/enrichment';
 import { identifiersFor, normaliseEmail, normalisePhone, parseIp, type StoredIdentifier } from '@trialguard/linkage';
 import { ApiError } from '../errors.ts';
 import { type Kv, type TenantContext } from '@trialguard/core';
 import { findLinks, type LinkedSignup } from './linkage.ts';
+import { countEvaluation, overQuota } from './quota.ts';
 import { checkClientToken, isUuid, type TokenOutcome } from './token.ts';
 import { counters, incrementVelocity, readVelocity } from './velocity.ts';
 
@@ -68,6 +69,9 @@ export async function evaluateSignup(
   const ua = body.user_agent?.trim() || null;
   const recovery = body.recovery_email ? normaliseEmail(body.recovery_email) : null;
   const phone = body.phone ? normalisePhone(body.phone) : null;
+
+  // --- Free-tier cap (ง11.2): an unscored allow, never an error, and nothing is stored ---
+  if (await overQuota(deps.kv, tenant, now)) return quotaExceeded(tenant, body, now);
 
   // --- Client token (every problem is scored, never rejected: ยง8.4) ---
   const token = await checkClientToken(deps.kv, tenant, body.client_token, { ip: ip?.address ?? null, userAgent: ua }, now.getTime(), !dryRun);
@@ -232,6 +236,7 @@ export async function evaluateSignup(
 
   if (dryRun) {
     if (securityEvent) await recordSecurityEvent(deps.db, tenant.id, securityEvent);
+    await countEvaluation(deps.kv, tenant, now).catch((err) => deps.log.warn({ err }, 'quota increment failed'));
     return response;
   }
 
@@ -287,12 +292,34 @@ export async function evaluateSignup(
 
   // Counters and the idempotency cache are best-effort: a Valkey hiccup must not fail a signup.
   await incrementVelocity(deps.kv, velocityCounters).catch((err) => deps.log.warn({ err }, 'velocity increment failed'));
+  await countEvaluation(deps.kv, tenant, now).catch((err) => deps.log.warn({ err }, 'quota increment failed'));
   if (idem) {
     await deps.kv
       .set(`idem:${tenant.id}:${idempotencyKey}`, JSON.stringify({ requestHash: idem.requestHash, response }), IDEMPOTENCY_TTL)
       .catch(() => {});
   }
   return response;
+}
+
+/** The over-cap response: same shape as a scored one, `score: null` and `quota_exceeded: true`. */
+function quotaExceeded(tenant: TenantContext, body: EvaluateBody, now: Date): Record<string, unknown> {
+  const { shadowMode } = decide({ score: 0, thresholds: tenant.settings.thresholds, shadowMode: tenant.settings.shadow_mode, enforcementEnabled: tenant.enforcement });
+  return {
+    signup_id: null,
+    score: null,
+    action: 'allow',
+    recommended_action: 'allow',
+    shadow_mode: shadowMode,
+    thresholds: tenant.settings.thresholds,
+    reasons: [],
+    linked_signups: [],
+    // Keep the durable device cookie alive so linkage resumes once scoring does.
+    device_id: isUuid(body.device_id_cookie) ? body.device_id_cookie.toLowerCase() : randomUUID(),
+    signals: {},
+    ruleset_version: CURRENT_RULESET_VERSION,
+    evaluated_at: now.toISOString(),
+    quota_exceeded: true,
+  };
 }
 
 function behaviourSignals(token: TokenOutcome): Signals['behaviour'] {

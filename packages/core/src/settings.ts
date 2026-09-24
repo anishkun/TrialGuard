@@ -68,9 +68,18 @@ export function parseSettings(raw: unknown): TenantSettings {
 
 /** Plan gates (docs/11-pricing.md §11.2). */
 export type Plan = 'free' | 'starter' | 'growth' | 'scale';
-export const PLAN_FEATURES: Record<Plan, { enforcement: boolean; allowlists: boolean; maxRetentionDays: number }> = {
-  free: { enforcement: false, allowlists: false, maxRetentionDays: 30 },
-  starter: { enforcement: true, allowlists: true, maxRetentionDays: 90 },
-  growth: { enforcement: true, allowlists: true, maxRetentionDays: 180 },
-  scale: { enforcement: true, allowlists: true, maxRetentionDays: 365 },
+export const PLAN_FEATURES: Record<
+  Plan,
+  {
+    enforcement: boolean;
+    allowlists: boolean;
+    maxRetentionDays: number;
+    /** Hard monthly cap per tenant; over it the API returns an unscored `allow`. `null`: overage bills instead. */
+    evaluationCap: number | null;
+  }
+> = {
+  free: { enforcement: false, allowlists: false, maxRetentionDays: 30, evaluationCap: 2000 },
+  starter: { enforcement: true, allowlists: true, maxRetentionDays: 90, evaluationCap: null },
+  growth: { enforcement: true, allowlists: true, maxRetentionDays: 180, evaluationCap: null },
+  scale: { enforcement: true, allowlists: true, maxRetentionDays: 365, evaluationCap: null },
 };

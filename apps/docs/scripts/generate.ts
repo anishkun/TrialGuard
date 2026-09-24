@@ -20,7 +20,8 @@ const out = (p: string) => {
   mkdirSync(dirname(url.pathname.replace(/^\/(\w:)/, '$1')), { recursive: true });
   return url;
 };
-const read = (p: string) => readFileSync(new URL(p, root), 'utf8');
+// A Windows checkout (core.autocrlf) has CRLF line endings; the rewrites below match `\n`.
+const read = (p: string) => readFileSync(new URL(p, root), 'utf8').replace(/\r\n/g, '\n');
 
 /** Rewrite repository-relative links to site routes. */
 function relink(md: string): string {

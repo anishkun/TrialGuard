@@ -275,3 +275,12 @@ def test_evaluate_fields_match_the_openapi_contract():
     yaml = pytest.importorskip("yaml")
     spec = yaml.safe_load((pathlib.Path(__file__).parents[3] / "api" / "openapi.yaml").read_text(encoding="utf-8"))
     assert sorted(_EVALUATE_FIELDS) == sorted(spec["components"]["schemas"]["EvaluateRequest"]["properties"])
+
+
+def test_evaluate_surfaces_the_free_plan_quota():
+    over = {**API_RESULT, "signup_id": None, "score": None, "action": "allow", "recommended_action": "allow",
+            "reasons": [], "linked_signups": [], "signals": {}, "quota_exceeded": True}
+    tg, _ = client(lambda r: httpx.Response(200, json=over, headers={"TrialGuard-Warning": "quota_exceeded"}))
+    r = tg.signups.evaluate(email="a@b.co")
+    assert (r.action, r.score, r.quota_exceeded, r.failed_open) == ("allow", None, True, False)
+    assert client(lambda r: httpx.Response(200, json=API_RESULT))[0].signups.evaluate(email="a@b.co").quota_exceeded is False

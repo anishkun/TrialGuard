@@ -58,9 +58,11 @@ export interface LinkedSignup {
 export interface EvaluateResult {
   /** `null` for dry runs and when the SDK failed open. */
   signupId: string | null;
-  /** 0–100, or `null` when the SDK failed open. */
+  /** 0–100, or `null` when the SDK failed open or the Free-plan quota is exceeded. */
   score: number | null;
   action: Action;
+  /** True when the Free plan's monthly cap is reached: not scored or stored, `action` is `allow`. */
+  quotaExceeded?: boolean;
   recommendedAction: Action;
   shadowMode: boolean;
   thresholds?: { verify: number; restrict: number };

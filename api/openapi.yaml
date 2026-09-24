@@ -88,7 +88,16 @@ paths:
                   device_id_cookie: "8a1d4c2b-0e3f-4a6b-8c7d-9e0f1a2b3c4d"
       responses:
         '200':
-          description: Signup evaluated.
+          description: |
+            Signup evaluated. On the Free plan, over the monthly cap, the response is still `200`:
+            `action: allow`, `score: null`, `quota_exceeded: true` and the `TrialGuard-Warning`
+            header. Nothing is stored, so the signup cannot be linked later.
+          headers:
+            TrialGuard-Warning:
+              description: '`quota_exceeded` when the Free-plan monthly cap is reached.'
+              schema:
+                type: string
+                enum: [quota_exceeded]
           content:
             application/json:
               schema:
@@ -485,8 +494,8 @@ components:
       required: [signup_id, score, action, shadow_mode, thresholds, reasons, linked_signups, device_id, signals, ruleset_version, evaluated_at]
       properties:
         signup_id:
-          type: string
-          description: Use this for feedback and deletion. `null` when `dry_run` is true.
+          type: [string, 'null']
+          description: Use this for feedback and deletion. `null` when `dry_run` is true or the quota is exceeded.
         device_id:
           type: string
           format: uuid
@@ -498,12 +507,19 @@ components:
             `client_token` â†’ newly generated. Always present, including for server-only
             integrations. Returned by `evaluateSignup` only; the raw value is never stored.
         score:
-          type: integer
+          type: [integer, 'null']
           minimum: 0
           maximum: 100
-          description: Estimated probability (as a percentage) that this signup is repeat-trial abuse.
+          description: |
+            Estimated probability (as a percentage) that this signup is repeat-trial abuse.
+            `null` only when `quota_exceeded` is true.
         action:
           $ref: '#/components/schemas/Action'
+        quota_exceeded:
+          type: boolean
+          description: |
+            Present and `true` when the Free plan's monthly evaluation cap is reached (pricing §11.2).
+            The signup was not scored or stored; `action` is `allow`. Upgrade to resume scoring.
         shadow_mode:
           type: boolean
           description: |
