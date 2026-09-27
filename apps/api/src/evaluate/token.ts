@@ -154,7 +154,12 @@ export async function checkClientToken(
 
   const raw = await kv.get(pendingKey(payload.tid));
   if (!raw) return { state: 'store_miss', tid: payload.tid };
-  const pending = JSON.parse(raw) as PendingToken;
+  let pending: PendingToken;
+  try {
+    pending = JSON.parse(raw) as PendingToken;
+  } catch {
+    return { state: 'store_miss', tid: payload.tid };
+  }
 
   const replay = consume
     ? !(await kv.setNx(consumedKey(payload.tid), String(now), CONSUMED_TTL))

@@ -378,6 +378,24 @@ describe('validation and errors match the contract', () => {
     expect(status).toBe(400);
     expect(body.error.code).toBe('invalid_ip');
   });
+
+  it('fields over their contract maxLength → 400 invalid_request', async () => {
+    for (const body of [
+      { email: `${'a'.repeat(250)}@gmail.com` },
+      { email: 'pat@gmail.com', metadata: { note: 'x'.repeat(1025) } },
+      { email: 'pat@gmail.com', phone: `+1${'5'.repeat(40)}` },
+    ]) {
+      const res = await evaluate(body);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('invalid_request');
+    }
+  });
+
+  it('fields within their maxLength are accepted', async () => {
+    const res = await evaluate({ email: `user.${'a'.repeat(100)}@gmail.com`, metadata: { note: 'x'.repeat(1024) } });
+    expect(res.status).toBe(200);
+    expect(res.body.signup_id).toMatch(/^sg_/);
+  });
 });
 
 describe('settings', () => {
