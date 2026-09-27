@@ -163,9 +163,16 @@ describe('CSV export (FR-6.7)', () => {
 
   it('neutralises spreadsheet formulas and quotes what needs quoting', () => {
     expect(csvCell('=HYPERLINK("http://x")')).toBe(`"'=HYPERLINK(""http://x"")"`);
-    expect(csvCell('+1')).toBe("'+1");
-    expect(csvCell('@SUM(A1)')).toBe("'@SUM(A1)");
+    expect(csvCell('=SUM(A1:A2)')).toBe("'=SUM(A1:A2)");
+    expect(csvCell('+123')).toBe("'+123");
+    expect(csvCell('-123')).toBe("'-123");
+    expect(csvCell(-123)).toBe("-123");
+    expect(csvCell('@cmd')).toBe("'@cmd");
+    expect(csvCell('\t=SUM(A1:A2)')).toBe("'\t=SUM(A1:A2)");
+    expect(csvCell('\r=SUM(A1:A2)')).toBe(`"'\r=SUM(A1:A2)"`);
     expect(csvCell('a,b')).toBe('"a,b"');
+    expect(csvCell('normal')).toBe('normal');
+    expect(csvCell(123)).toBe('123');
     expect(csvCell(null)).toBe('');
     expect(csvCell(new Date('2026-09-24T10:00:00Z'))).toBe('2026-09-24T10:00:00.000Z');
   });

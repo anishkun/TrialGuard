@@ -264,8 +264,12 @@ const CSV_COLUMNS = [
  * never evaluates it as a formula: metadata and user ids come from end users (CSV injection).
  */
 export function csvCell(value: unknown): string {
-  let v = value === null || value === undefined ? '' : value instanceof Date ? value.toISOString() : String(value);
-  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+  if (value === null || value === undefined) return '';
+  if (value instanceof Date) return value.toISOString();
+  let v = String(value);
+  if (typeof value !== 'number' && /^([\s\t\r]*[=+\-@]|[\t\r])/.test(v)) {
+    v = `'${v}`;
+  }
   return /[",\r\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v;
 }
 
