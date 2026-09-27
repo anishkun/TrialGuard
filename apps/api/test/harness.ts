@@ -16,6 +16,7 @@ export interface Harness {
   org: ProvisionedOrganisation;
   other: ProvisionedOrganisation;
   kv: MemoryKv;
+  tenancy: Tenancy;
   clock: { now: number };
   close: () => Promise<void>;
 }
@@ -47,10 +48,11 @@ export async function createHarness(
   // Known registration ages; anything else is "not looked up yet", as on a cold RDAP cache.
   const ages: Record<string, number> = { 'acme-corp.com': 4000, 'bigcorp.com': 9000, 'fresh-domain.xyz': 3 };
   const kv = new MemoryKv(now);
+  const tenancy = new Tenancy(db, kms, 0);
   const app = await buildApp({
     db,
     kv,
-    tenancy: new Tenancy(db, kms, 0),
+    tenancy,
     reference: () => reference,
     ipIntel: () => reference.ip,
     mx,
@@ -60,7 +62,7 @@ export async function createHarness(
     rateLimitRedis: opts.rateLimitRedis,
   });
   await app.ready();
-  return { app, db, org, other, kv, clock, close: async () => (await app.close(), await close()) };
+  return { app, db, org, other, kv, tenancy, clock, close: async () => (await app.close(), await close()) };
 }
 
 export const CHROME_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36';

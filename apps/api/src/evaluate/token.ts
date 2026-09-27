@@ -152,23 +152,56 @@ export async function checkClientToken(
   const { payload } = v;
   if (now > payload.exp * 1000) return { state: 'expired' };
 
-  const raw = await kv.get(pendingKey(payload.tid));
+  let raw: string | null = null;
+  try {
+    raw = await kv.get(pendingKey(payload.tid));
+  } catch {
+    return { state: 'store_miss', tid: payload.tid };
+  }
   if (!raw) return { state: 'store_miss', tid: payload.tid };
-  const pending = JSON.parse(raw) as PendingToken;
 
-  const replay = consume
-    ? !(await kv.setNx(consumedKey(payload.tid), String(now), CONSUMED_TTL))
-    : (await kv.get(consumedKey(payload.tid))) !== null;
+  let pending: PendingToken;
+  try {
+    pending = JSON.parse(raw) as PendingToken;
+  } catch {
+    return { state: 'store_miss', tid: payload.tid };
+  }
+
+  let replay = false;
+  if (consume) {
+    try {
+      const setSuccess = await kv.setNx(consumedKey(payload.tid), String(now), CONSUMED_TTL);
+      replay = !setSuccess;
+    } catch {
+      // Valkey error during setNx: fail closed on replay check so cache outages cannot bypass replay security
+      replay = true;
+    }
+  } else {
+    try {
+      const consumed = await kv.get(consumedKey(payload.tid));
+      replay = consumed !== null;
+    } catch {
+      replay = true;
+    }
+  }
 
   const evalIp = evaluateContext.ip ? parseIp(evaluateContext.ip) : null;
   const comparable = evalIp !== null && pending.ipVersion !== null && evalIp.version === pending.ipVersion;
+
+  let interaction = false;
+  try {
+    interaction = (await kv.get(interactionKey(payload.tid))) !== null;
+  } catch {
+    interaction = false;
+  }
+
   return {
     state: 'valid',
     pending,
     replay,
     ipMismatch: comparable ? bindingHash(tenant.salt, 'ip_prefix', evalIp.prefix) !== payload.iph : null,
     uaMismatch: evaluateContext.userAgent !== null && bindingHash(tenant.salt, 'ua', evaluateContext.userAgent) !== payload.uah,
-    interaction: (await kv.get(interactionKey(payload.tid))) !== null,
+    interaction,
     timeToSubmitMs: Math.max(0, now - pending.issuedAtMs),
   };
 }

@@ -422,9 +422,11 @@ components:
         email:
           type: string
           format: email
+          maxLength: 254
           description: Raw email as entered. TrialGuard normalises it.
         ip:
           type: string
+          maxLength: 45
           description: |
             Client IP address (IPv4 or IPv6). Take it from the connection or the trusted
             `X-Forwarded-For` hop — not from user input. Strongly recommended.
@@ -456,11 +458,13 @@ components:
           description: Your own user/account ID, for cross-referencing in the dashboard and feedback.
         phone:
           type: string
+          maxLength: 32
           description: |
             E.164 phone number, if collected. Stored only as a salted hash and used for linkage.
         recovery_email:
           type: string
           format: email
+          maxLength: 254
           description: |
             Secondary / recovery email address, if your signup form collects one. Normalised
             and stored only as a salted hash; matched against prior signups' primary and
@@ -486,6 +490,7 @@ components:
           type: object
           additionalProperties:
             type: string
+            maxLength: 1024
           maxProperties: 20
           description: Free-form key/values shown in the dashboard. Not used for scoring.
 

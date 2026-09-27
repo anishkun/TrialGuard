@@ -21,9 +21,48 @@ beforeAll(async () => {
 });
 afterAll(async () => h.close());
 
+function makeFetch(harness: Harness): typeof fetch {
+  return (async (url: string | URL | Request, init?: RequestInit) => {
+    const urlString = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+    if (urlString.startsWith(DEAD_API)) {
+      return fetch(url, init);
+    }
+    const parsed = new URL(urlString);
+    const method = init?.method ?? (url instanceof Request ? url.method : 'GET');
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((v, k) => { headers[k] = v; });
+      } else if (Array.isArray(init.headers)) {
+        for (const [k, v] of init.headers as [string, string][]) headers[k] = v;
+      } else {
+        Object.assign(headers, init.headers as Record<string, string>);
+      }
+    }
+    const res = await harness.app.inject({
+      method: method as any,
+      url: parsed.pathname + parsed.search,
+      headers,
+      payload: init?.body ? String(init.body) : undefined,
+    });
+    const resHeaders = new Headers();
+    for (const [k, v] of Object.entries(res.headers)) {
+      if (Array.isArray(v)) {
+        for (const item of v) resHeaders.append(k, item);
+      } else if (v !== undefined) {
+        resHeaders.set(k, String(v));
+      }
+    }
+    return new Response(res.payload, {
+      status: res.statusCode,
+      headers: resHeaders,
+    });
+  }) as typeof fetch;
+}
+
 describe('@trialguard/node against the real API', () => {
   it('runs the quickstart: evaluate, cookie, link on return, feedback, get, delete', async () => {
-    const tg = new TrialGuard({ secretKey: h.org.test.secretKey, apiBase: api });
+    const tg = new TrialGuard({ secretKey: h.org.test.secretKey, apiBase: api, fetch: makeFetch(h) });
 
     const first = await tg.signups.evaluate({ email: 'node.flow@gmail.com', ip: '11.8.8.8', userAgent: 'node-flow', externalUserId: 'usr_42' });
     expect(first).toMatchObject({ failedOpen: false, action: 'allow', shadowMode: true });
@@ -63,7 +102,7 @@ describe('@trialguard/node against the real API', () => {
   });
 
   it('a wrong key fails open on evaluate but throws on other calls', async () => {
-    const tg = new TrialGuard({ secretKey: `tg_sk_test_${'Z'.repeat(32)}`, apiBase: api });
+    const tg = new TrialGuard({ secretKey: `tg_sk_test_${'Z'.repeat(32)}`, apiBase: api, fetch: makeFetch(h) });
     const r = await tg.signups.evaluate({ email: 'a@gmail.com' });
     expect(r).toMatchObject({ failedOpen: true, action: 'allow', error: { status: 401, code: 'unauthorized' } });
     await expect(tg.settings.get()).rejects.toMatchObject({ status: 401 });

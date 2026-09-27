@@ -14,7 +14,7 @@ export async function POST(req: Request): Promise<Response> {
 
   let event;
   try {
-    event = verifyWebhook(await req.text(), req.headers.get('stripe-signature'), cfg);
+    event = verifyWebhook(await req.text(), req.headers.get('stripe-signature'), cfg, 300);
   } catch {
     return new Response('Invalid signature', { status: 400 });
   }

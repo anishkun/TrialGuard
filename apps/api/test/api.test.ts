@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { tenants, withTenant } from '@trialguard/db';
+import { checkClientToken } from '../src/evaluate/token.ts';
 import { CHROME_MAC, createHarness, sdkSignals, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -259,6 +260,20 @@ describe('evaluate: token attacks are scored, never rejected (§8.4)', () => {
     expect(replay.body.recommended_action).toBe('restrict');
   });
 
+  it('fails closed on replay check if Valkey errors during setNx', async () => {
+    const token = await getToken(randomUUID());
+    const failingKv = Object.create(h.kv);
+    failingKv.setNx = async () => {
+      throw new Error('Valkey failure');
+    };
+    const tenantCtx = await h.tenancy.context(h.org.live.tenantId);
+    const outcome = await checkClientToken(failingKv, tenantCtx, token, { ip: '11.1.1.7', userAgent: CHROME_MAC }, Date.now(), true);
+    expect(outcome.state).toBe('valid');
+    if (outcome.state === 'valid') {
+      expect(outcome.replay).toBe(true);
+    }
+  });
+
   it('does not compare IPv4 with IPv6 (dual-stack users reach site and API over different families)', async () => {
     const token = await getToken(randomUUID(), { ip: '73.15.20.1' });
     h.clock.now += 20_000;
@@ -377,6 +392,19 @@ describe('validation and errors match the contract', () => {
     const { status, body } = await evaluate({ email: 'pat@gmail.com', ip: '999.1.1.1' });
     expect(status).toBe(400);
     expect(body.error.code).toBe('invalid_ip');
+  });
+
+  it('oversized payload is rejected with 400', async () => {
+    const hugeEmail = `${'a'.repeat(250)}@gmail.com`;
+    const res = await evaluate({ email: hugeEmail });
+    expect(res.status).toBe(400);
+  });
+
+  it('valid maximum payload passes schema validation', async () => {
+    const validEmail = `user.${'a'.repeat(100)}@gmail.com`;
+    const res = await evaluate({ email: validEmail, metadata: { tag: 'marketing', ref: 'campaign_123' } });
+    expect(res.status).toBe(200);
+    expect(res.body.signup_id).toMatch(/^sg_/);
   });
 });
 

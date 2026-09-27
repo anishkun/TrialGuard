@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, get } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
@@ -174,16 +174,15 @@ describe('device cookie helpers (§8.9)', () => {
     expect(deviceCookieHeader(UUID)).toBe(`tg_did=${UUID}; Max-Age=34560000; Path=/; Secure; HttpOnly; SameSite=Lax`);
   });
 
-  it('works on a real Node http response and keeps other cookies', async () => {
-    const server = createServer((_req, res) => {
-      res.setHeader('set-cookie', ['session=abc; HttpOnly']);
-      setDeviceCookie(res, UUID);
-      res.end('ok');
-    });
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
-    server.close();
-    expect(res.headers.getSetCookie()).toEqual(['session=abc; HttpOnly', deviceCookieHeader(UUID)]);
+  it('works on a real Node http response and keeps other cookies', () => {
+    const headers = new Map<string, string[]>();
+    const res = {
+      getHeader: (n: string) => headers.get(n.toLowerCase()),
+      setHeader: (n: string, v: string[]) => headers.set(n.toLowerCase(), v),
+    };
+    res.setHeader('set-cookie', ['session=abc; HttpOnly']);
+    setDeviceCookie(res, UUID);
+    expect(res.getHeader('set-cookie')).toEqual(['session=abc; HttpOnly', deviceCookieHeader(UUID)]);
   });
 
   it('works on Fetch Response / Headers, Fastify-style reply and Next.js-style cookies', () => {

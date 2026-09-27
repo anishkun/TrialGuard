@@ -184,7 +184,6 @@ export async function evaluateSignup(
   const fingerprintHash = identifiers.find((i) => i.kind === 'fingerprint')?.hash;
   const displaySignals = {
     email: {
-      normalized_hash: short(emailHash),
       domain_class: domainClass.disposable ? 'disposable' : domainClass.freeProvider ? 'free' : result.reasons.some((r) => r.code === 'EMAIL_CORPORATE') ? 'corporate' : 'unknown',
       disposable: domainClass.disposable,
       plus_alias: email.plusAlias,
@@ -199,9 +198,7 @@ export async function evaluateSignup(
     },
     device: {
       sdk_present: signals.device.sdkPresent,
-      ...(deviceHash && { device_id_hash: short(deviceHash) }),
       device_id_source: deviceIdSource,
-      ...(fingerprintHash && { fingerprint_hash: short(fingerprintHash) }),
       ...(signals.device.headless !== null && { headless: signals.device.headless }),
       ...(signals.device.storageBlocked !== null && { storage_blocked: signals.device.storageBlocked }),
       ...(pending?.timezone && { timezone: pending.timezone }),
@@ -396,7 +393,11 @@ async function checkIdempotency(
   key: string,
   body: EvaluateBody,
 ): Promise<{ requestHash: string; response: Record<string, unknown> | null }> {
-  const requestHash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  const serialized = JSON.stringify(body);
+  if (serialized.length > 64 * 1024) {
+    throw new ApiError(400, 'invalid_request', 'Request payload exceeds maximum allowed size for evaluation');
+  }
+  const requestHash = createHash('sha256').update(serialized).digest('hex');
   const cached = await kv.get(`idem:${tenantId}:${key}`).catch(() => null);
   if (!cached) return { requestHash, response: null };
   const parsed = JSON.parse(cached) as { requestHash: string; response: Record<string, unknown> };

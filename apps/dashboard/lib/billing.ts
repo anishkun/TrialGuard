@@ -129,8 +129,8 @@ export async function upgradeSubscription(db: Db, stripe: StripeApi, cfg: Billin
 // --- Webhooks ------------------------------------------------------------------------------------
 
 /** Verify the `Stripe-Signature` header and parse the event. Throws on a bad or stale signature. */
-export function verifyWebhook(rawBody: string, signature: string | null, cfg: BillingConfig): Stripe.Event {
-  return Stripe.webhooks.constructEvent(rawBody, signature ?? '', cfg.webhookSecret);
+export function verifyWebhook(rawBody: string, signature: string | null, cfg: BillingConfig, toleranceSeconds = 300): Stripe.Event {
+  return Stripe.webhooks.constructEvent(rawBody, signature ?? '', cfg.webhookSecret, toleranceSeconds);
 }
 
 const SUBSCRIPTION_EVENTS = new Set([

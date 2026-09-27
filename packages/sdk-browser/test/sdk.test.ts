@@ -55,7 +55,19 @@ beforeEach(() => {
       return respond(url);
     }),
   );
-  localStorage.clear();
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, String(v)),
+    removeItem: (k: string) => store.delete(k),
+    clear: () => store.clear(),
+  };
+  try {
+    Object.defineProperty(window, 'localStorage', { value: mockStorage, configurable: true, writable: true });
+  } catch {
+    (window as any).localStorage = mockStorage;
+  }
+  window.localStorage.clear();
   document.cookie = 'tg_did_js=; Max-Age=0; Path=/';
 });
 let clients: TrialGuardClient[] = [];
@@ -164,7 +176,7 @@ describe('consent-gated mode (§8.7)', () => {
     tg.init({ publishableKey: PK, apiBase: API, autoInit: false });
     await new Promise((r) => setTimeout(r, 20));
     expect(calls).toHaveLength(0);
-    expect(localStorage.getItem('tg_did')).toBeNull();
+    expect(window.localStorage.getItem('tg_did')).toBeNull();
     expect(document.cookie).not.toContain('tg_did_js');
     expect(await tg.getToken()).toBeNull();
 
@@ -179,7 +191,7 @@ describe('device id persistence (§8.9)', () => {
     a.init({ publishableKey: PK, apiBase: API });
     await a.getToken();
     const id = tokenCalls()[0]!.body.device_id as string;
-    expect(localStorage.getItem('tg_did')).toBe(id);
+    expect(window.localStorage.getItem('tg_did')).toBe(id);
     expect(document.cookie).toContain(`tg_did_js=${id}`);
 
     const b = client();
@@ -193,7 +205,7 @@ describe('device id persistence (§8.9)', () => {
     a.init({ publishableKey: PK, apiBase: API });
     await a.getToken();
     const id = tokenCalls()[0]!.body.device_id;
-    localStorage.clear();
+    window.localStorage.clear();
     const b = client();
     b.init({ publishableKey: PK, apiBase: API });
     await b.getToken();

@@ -141,12 +141,19 @@ describe('checkout and portal', () => {
 });
 
 describe('webhooks', () => {
-  it('verifies the Stripe signature', () => {
+  it('verifies the Stripe signature and enforces timestamp tolerance', () => {
     const payload = JSON.stringify(event('customer.subscription.updated', { object: 'subscription', id: 'sub_1' }));
-    const header = Stripe.webhooks.generateTestHeaderString({ payload, secret: cfg.webhookSecret });
-    expect(verifyWebhook(payload, header, cfg).type).toBe('customer.subscription.updated');
-    expect(() => verifyWebhook(payload, header, { ...cfg, webhookSecret: 'whsec_other' })).toThrow();
-    expect(() => verifyWebhook(payload, null, cfg)).toThrow();
+    const timestamp = Math.floor(Date.now() / 1000);
+    const header = Stripe.webhooks.generateTestHeaderString({ payload, secret: cfg.webhookSecret, timestamp });
+    expect(verifyWebhook(payload, header, cfg, 300).type).toBe('customer.subscription.updated');
+
+    const expiredTimestamp = timestamp - 301;
+    const expiredHeader = Stripe.webhooks.generateTestHeaderString({ payload, secret: cfg.webhookSecret, timestamp: expiredTimestamp });
+    expect(() => verifyWebhook(payload, expiredHeader, cfg, 300)).toThrow();
+
+    expect(() => verifyWebhook(payload, header, { ...cfg, webhookSecret: 'whsec_other' }, 300)).toThrow();
+    expect(() => verifyWebhook(payload, null, cfg, 300)).toThrow();
+    expect(() => verifyWebhook('invalid json', header, cfg, 300)).toThrow();
   });
 
   it('a completed checkout sets the plan on both tenants and records the subscription', async () => {
