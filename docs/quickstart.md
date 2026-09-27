@@ -48,7 +48,7 @@ import TrialGuard from '@trialguard/sdk';
 TrialGuard.init({ publishableKey: 'tg_pk_test_…' });
 ```
 
-The SDK is ~12 KB gzipped, loads asynchronously, never blocks your page, and never blocks your form. It collects device signals and fetches a short-lived token in the background.
+The SDK is ~21 KB gzipped (most of it the open-source FingerprintJS and BotD libraries), loads asynchronously, never blocks your page, and never blocks your form. It makes no requests to anyone but TrialGuard. It collects device signals and fetches a short-lived token in the background.
 
 When the user submits, include the token in your request to your backend:
 
@@ -203,7 +203,11 @@ Note `shadow_mode: true` — `action` is `allow` but `recommended_action` shows 
 
 ### Fail open
 
-The SDKs default to a **1-second timeout** and return `{ action: 'allow', score: null, failedOpen: true }` if TrialGuard can't be reached. Your signups never depend on our uptime. Override with `timeoutMs` if you want.
+The SDKs default to a **1-second timeout**, which includes one automatic retry. If TrialGuard can't be reached they return `{ action: 'allow', score: null, failedOpen: true }` (Python: `failed_open=True`), with the cause in `error`. Pass `onError` / `on_error` to log these. Your signups never depend on our uptime. Override with `timeoutMs` if you want.
+
+### Free-plan cap
+
+On the Free plan, after 2,000 evaluations in a calendar month (UTC; dry runs don't count), the API still answers `200` with `action: "allow"`, `score: null` and `quota_exceeded: true` (SDKs: `quotaExceeded` / `quota_exceeded`), plus a `TrialGuard-Warning: quota_exceeded` header. Those signups are not scored or stored, so they can't be linked later. Test and live keys each have their own 2,000. Paid plans are never capped; usage over the plan's allowance is billed.
 
 ## Step 3 — Close the loop
 

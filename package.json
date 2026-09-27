@@ -1,0 +1,21 @@
+{
+  "name": "trialguard",
+  "private": true,
+  "packageManager": "pnpm@10.17.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "dev": "pnpm --filter @trialguard/api dev",
+    "refresh-data": "pnpm --filter @trialguard/enrichment exec tsx src/cli/refresh.ts --dir ../../data"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "turbo": "^2.5.0",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}

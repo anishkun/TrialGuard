@@ -36,6 +36,56 @@ New signup → collect signals → risk engine → 87% abuse probability → All
 | [Legal & privacy drafts](docs/legal/README.md) | Data inventory, legitimate-interest assessment, customer-facing disclosure text, DPA outline, questions for counsel |
 | [Customer interview guide](docs/research/interview-guide.md) | Discovery script, scoring rubric, notes template |
 
+### Architecture
+
+| Document | Contents |
+|----------|----------|
+| [Build Status](docs/16-build-status.md) | What the MVP set out to build (scope §3, requirements §4, pricing §11.4) against what is built, requirement by requirement, and what is left |
+| [Next Steps](docs/next-steps.md) | What is verified, what still needs AWS or a Mac, and the build queue |
+| [Architecture & Tech Stack](docs/15-architecture.md) | TypeScript modular monolith (Fastify, PostgreSQL with row-level security, Valkey, BullMQ) on AWS `eu-central-1`; every MVP signal mapped to the open-source component it reuses (FingerprintJS v5 MIT, BotD, IPinfo Lite, X4BNet VPN lists, disposable-email lists, free CloudFront JA4); what we build ourselves and why (rule engine, linkage, token); `evaluate` latency budget; data model; licence register (no AGPL/SSPL/BSL); requirement traceability; scale path to cells, Citus, ClickHouse and learned scoring |
+
+## Development
+
+Node 22 and pnpm 10 (`corepack enable`). No Docker needed: without `DATABASE_URL` / `VALKEY_URL` the API runs on PGlite (real Postgres in WASM, row-level security enforced) and an in-process store.
+
+```bash
+pnpm install
+pnpm refresh-data      # download disposable-email, Tor, VPN and datacenter lists into ./data
+pnpm dev               # API on :8080; prints development API keys on first start
+pnpm test              # every package: engine scenarios, RLS, end-to-end API
+pnpm typecheck
+
+# Python SDK
+cd sdks/python && python -m venv .venv && .venv/bin/pip install -e ".[test]" && .venv/bin/python -m pytest
+```
+
+```bash
+curl -s localhost:8080/v1/signups/evaluate \
+  -H "Authorization: Bearer <test secret key>" -H 'Content-Type: application/json' \
+  -d '{"email":"alice+trial2@gmail.com","ip":"203.0.113.42","user_agent":"Mozilla/5.0"}'
+```
+
+Against real Postgres + Valkey, with the worker and dashboard: see `docker-compose.yml` and `.env.example`. The dashboard's end-to-end test needs no Docker: `pnpm --filter @trialguard/dashboard test`.
+
+| Path | What it is |
+|---|---|
+| `packages/engine` | The risk engine: pure rules, versioned YAML rulesets, the §7.3 scenarios as tests |
+| `packages/linkage` | Email / phone / IP normalisation, per-tenant identifier hashing |
+| `packages/crypto` | Client tokens (§8), API keys, envelope encryption, IDs |
+| `packages/enrichment` | Open-data enrichment: disposable lists, MX, RDAP, IP ranges, MMDB, UA, timezone, fingerprint composite; `refresh-data` job |
+| `packages/db` | SQL migrations with RLS policies, Drizzle schema, tenant-scoped transactions, PGlite for tests |
+| `packages/sdk-browser` | `@trialguard/sdk`: the browser SDK (npm + CDN `trialguard.js` with the `tgq` async snippet), 21 KB gzipped |
+| `packages/sdk-node` | `@trialguard/node`: Node server SDK. No dependencies, fail-open `evaluate`, `setDeviceCookie` for Express/Fastify/Next.js/Fetch |
+| `sdks/python` | `trialguard`: Python server SDK, sync + async. Only dependency is `httpx`. `set_device_cookie` for Flask/Django/FastAPI |
+| `packages/core` | Shared server code: tenancy and key resolution, settings and plan gates, provisioning, queues, key-value store, KMS or local key provider |
+| `apps/api` | Fastify `/v1` API: evaluate, client tokens, feedback, deletion, settings, health. Real-browser test of the quickstart; both server SDKs tested against it |
+| `apps/worker` | BullMQ worker: reference-list refresh and S3 publish, RDAP domain age, retention purge. `pnpm --filter @trialguard/worker job <name>` runs one job without Valkey |
+| `apps/dashboard` | Next.js dashboard: overview, signups with the evidence track, one-click overrides, scoring, keys and data settings. Better Auth login. Real-browser end-to-end test |
+| `apps/docs` | Astro Starlight docs. Quickstart, reason codes and SDK pages are generated from their sources; the Scalar API reference is rendered from `api/openapi.yaml`, self-hosted |
+| `infra` | OpenTofu for AWS (VPC, RDS, Valkey, KMS, ECS Fargate, ALB, CloudFront with JA4, S3), plus one `Dockerfile` for the three images. See `infra/README.md` |
+
+**Built:** every MVP component in `docs/15-architecture.md`. What is unverified and what to build next: [docs/next-steps.md](docs/next-steps.md).
+
 ## Key principle
 
 > Do not promise 100% detection. Reduce false positives and improve the company's ability to identify *likely* repeat-trial abuse.

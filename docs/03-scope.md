@@ -79,7 +79,7 @@ Everything in the MVP serves that question. Everything else is deferred.
 
 Ordered roughly by expected priority after MVP:
 
-1. **v1.1 signal additions** (§14.5) — phone line-type (non-fixed VoIP), card BIN prepaid/virtual, TLS/HTTP fingerprint, `verification_failed` feedback outcome.
+1. **v1.1 signal additions** (§14.5) — phone line-type (non-fixed VoIP), card BIN prepaid/virtual, a scoring rule for the TLS (JA4) fingerprint (the hash itself is collected in the MVP via CloudFront, §15.4), HTTP header order, `verification_failed` feedback outcome.
 2. **Adaptive / learned scoring** — train on feedback data; per-customer calibration; learned fuzzy fingerprint matching.
 3. **Email digital footprint / minimum email age** — vendor-backed mitigating signal for consumer addresses; only if shadow-mode data shows the `verify` band is too wide (§14.3.16).
 4. **Behavioural pattern detection** — trial-usage patterns that look like extraction (e.g. burn all credits in 1 hour, then abandon); recovery/verification patterns on post-signup events.

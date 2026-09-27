@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "trialguard"
+version = "0.1.0"
+description = "TrialGuard server SDK for Python: score signups for repeat free-trial abuse, fail-open by default"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = ["httpx>=0.24,<1"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+  "Framework :: Django",
+  "Framework :: Flask",
+  "Framework :: FastAPI",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pyyaml>=6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/trialguard"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

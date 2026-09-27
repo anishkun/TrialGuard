@@ -1,0 +1,40 @@
+{
+  "name": "@trialguard/dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TrialGuard dashboard: overview, signups and reasons, overrides, settings, keys",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "test": "next build && vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@trialguard/core": "workspace:*",
+    "@trialguard/crypto": "workspace:*",
+    "@trialguard/db": "workspace:*",
+    "@trialguard/engine": "workspace:*",
+    "@trialguard/linkage": "workspace:*",
+    "@trialguard/telemetry": "workspace:*",
+    "better-auth": "^1.7.5",
+    "drizzle-orm": "^0.45.3",
+    "next": "^16.3.6",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "recharts": "^3.10.1",
+    "server-only": "^0.0.1",
+    "stripe": "^22.6.2",
+    "zod": "^4.1.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
+    "@trialguard/api": "workspace:*",
+    "@trialguard/enrichment": "workspace:*",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "playwright-core": "^1.63.0",
+    "tailwindcss": "^4.3.3"
+  }
+}

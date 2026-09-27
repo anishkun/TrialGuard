@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+/*
+ * TrialGuard dashboard tokens.
+ * Colour encodes exactly two things: the recommended action, and the rule category that
+ * produced evidence. Everything else is ink on mineral paper.
+ */
+@theme {
+  --font-sans: var(--font-atkinson), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-atkinson-mono), ui-monospace, monospace;
+
+  --color-paper: #f2f4f3;
+  --color-surface: #fbfcfb;
+  --color-ink: #1c2530;
+  --color-ink-soft: #4a5561;
+  --color-ink-faint: #7b8590;
+  --color-rule: #d3dad7;
+  --color-rule-strong: #b3bcb8;
+
+  /* Actions */
+  --color-allow: #2f6f5e;
+  --color-verify: #b7791f;
+  --color-restrict: #a8322d;
+  --color-allow-wash: #e3efe9;
+  --color-verify-wash: #f6ecd9;
+  --color-restrict-wash: #f5e1df;
+
+  /* Evidence categories (docs/07 §7.1) */
+  --color-cat-linkage: #2b4a8b;
+  --color-cat-velocity: #6a4c93;
+  --color-cat-email: #3e7c8a;
+  --color-cat-network: #7a8b3a;
+  --color-cat-device: #8a6a3e;
+  --color-cat-behaviour: #9a4a6a;
+  --color-cat-mitigating: #2f6f5e;
+
+  /* Test-data band */
+  --color-test: #f3e3b8;
+  --color-test-ink: #6b4b0e;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  h1 {
+    font-size: 1.6rem;
+    line-height: 1.2;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    font-size: 1.05rem;
+    line-height: 1.3;
+    font-weight: 650;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-cat-linkage);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}
+
+/* Mitigating evidence is subtracted: drawn hatched so it never reads as "more risk". */
+.hatch-mitigating {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--color-cat-mitigating) 0 2px,
+    transparent 2px 6px
+  );
+  box-shadow: inset 0 0 0 1px var(--color-cat-mitigating);
+}

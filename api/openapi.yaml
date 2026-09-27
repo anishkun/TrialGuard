@@ -88,7 +88,16 @@ paths:
                   device_id_cookie: "8a1d4c2b-0e3f-4a6b-8c7d-9e0f1a2b3c4d"
       responses:
         '200':
-          description: Signup evaluated.
+          description: |
+            Signup evaluated. On the Free plan, over the monthly cap, the response is still `200`:
+            `action: allow`, `score: null`, `quota_exceeded: true` and the `TrialGuard-Warning`
+            header. Nothing is stored, so the signup cannot be linked later.
+          headers:
+            TrialGuard-Warning:
+              description: '`quota_exceeded` when the Free-plan monthly cap is reached.'
+              schema:
+                type: string
+                enum: [quota_exceeded]
           content:
             application/json:
               schema:
@@ -310,6 +319,33 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
 
+  /client-tokens/interaction:
+    post:
+      tags: [Client tokens]
+      operationId: recordClientInteraction
+      summary: Record the first user interaction for a client token (called by the browser SDK)
+      description: |
+        **Internal to the SDK.** The token is issued at page load, so the SDK sends this beacon on
+        the first pointer or keyboard event. If no beacon arrives before evaluation,
+        `BEHAVIOUR_NO_INTERACTION` fires. Invalid tokens are accepted silently (`204`) so the
+        endpoint cannot be used to probe tokens.
+      security:
+        - PublishableKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_token]
+              properties:
+                client_token: { type: string, maxLength: 2048 }
+      responses:
+        '204':
+          description: Recorded (or ignored).
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
   /settings:
     get:
       tags: [Settings]
@@ -397,11 +433,18 @@ components:
           maxLength: 1024
         client_token:
           type: string
-          description: Opaque token from the browser SDK. Omit if the SDK did not run.
+          maxLength: 2048
+          description: |
+            Opaque token from the browser SDK. Omit if the SDK did not run. A forged, malformed,
+            expired or replayed token is **scored**, never rejected (`BEHAVIOUR_TOKEN_INVALID`,
+            `BEHAVIOUR_TOKEN_REPLAY`, …): the end user controls this value, and a `400` would let
+            them force your fail-open path.
         device_id_cookie:
           type: string
-          format: uuid
+          maxLength: 255
           description: |
+            Values that are not a UUID are **ignored, not rejected**: the cookie comes from the
+            end user's browser, and a `400` here would let a tampered cookie force a fail-open.
             Value of the `tg_did` cookie from the incoming request, if present. This is the
             `device_id` you set on a previous signup response. Server-set `HttpOnly` cookies
             survive Safari's 7-day cap on script-written storage; the SDK's own identifier
@@ -451,8 +494,8 @@ components:
       required: [signup_id, score, action, shadow_mode, thresholds, reasons, linked_signups, device_id, signals, ruleset_version, evaluated_at]
       properties:
         signup_id:
-          type: string
-          description: Use this for feedback and deletion. `null` when `dry_run` is true.
+          type: [string, 'null']
+          description: Use this for feedback and deletion. `null` when `dry_run` is true or the quota is exceeded.
         device_id:
           type: string
           format: uuid
@@ -460,15 +503,23 @@ components:
             The canonical device identifier for this browser. **Set it as a first-party cookie
             on your signup response**: `tg_did=<device_id>; Max-Age=34560000; Path=/; Secure;
             HttpOnly; SameSite=Lax`, and send it back as `device_id_cookie` on later calls.
-            Resolution order: SDK value from `client_token` → `device_id_cookie` → newly
-            generated. Always present, including for server-only integrations.
+            Resolution order: `device_id_cookie` (if a valid UUID) → SDK value from
+            `client_token` → newly generated. Always present, including for server-only
+            integrations. Returned by `evaluateSignup` only; the raw value is never stored.
         score:
-          type: integer
+          type: [integer, 'null']
           minimum: 0
           maximum: 100
-          description: Estimated probability (as a percentage) that this signup is repeat-trial abuse.
+          description: |
+            Estimated probability (as a percentage) that this signup is repeat-trial abuse.
+            `null` only when `quota_exceeded` is true.
         action:
           $ref: '#/components/schemas/Action'
+        quota_exceeded:
+          type: boolean
+          description: |
+            Present and `true` when the Free plan's monthly evaluation cap is reached (pricing §11.2).
+            The signup was not scored or stored; `action` is `allow`. Upgrade to resume scoring.
         shadow_mode:
           type: boolean
           description: |
@@ -582,6 +633,7 @@ components:
         - VELOCITY_EMAIL_DOMAIN_1H
         # Behaviour
         - BEHAVIOUR_TOKEN_REPLAY
+        - BEHAVIOUR_TOKEN_INVALID
         - BEHAVIOUR_TOKEN_IP_MISMATCH
         - BEHAVIOUR_TOKEN_UA_MISMATCH
         - BEHAVIOUR_TOKEN_EXPIRED
@@ -686,6 +738,7 @@ components:
             plugins_length: { type: integer }
             languages_length: { type: integer }
             ua_platform_mismatch: { type: boolean }
+            bot_detected: { type: boolean, description: Verdict of the bundled BotD library }
         page_loaded_at:
           type: string
           format: date-time
@@ -756,6 +809,17 @@ components:
           items: { type: string, description: CIDR notation }
         velocity:
           $ref: '#/components/schemas/VelocitySettings'
+        per_trial_cost:
+          type: number
+          minimum: 0
+          default: 20
+          description: What one free trial costs you, in your currency. Used only for the dashboard's "estimated trial cost avoided".
+        sdk_absent_neutral:
+          type: boolean
+          default: false
+          description: |
+            Score a missing browser SDK as 0 instead of +10 (`DEVICE_SDK_ABSENT`). Turn on if you
+            intentionally run server-only or gate the SDK on consent.
 
     VelocitySettings:
       type: object
@@ -793,6 +857,8 @@ components:
         allowlist_email_domains: { type: array, items: { type: string } }
         allowlist_ip_ranges: { type: array, items: { type: string } }
         velocity: { $ref: '#/components/schemas/VelocitySettings' }
+        per_trial_cost: { type: number, minimum: 0 }
+        sdk_absent_neutral: { type: boolean }
 
     Error:
       type: object

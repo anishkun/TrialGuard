@@ -12,8 +12,9 @@ What TrialGuard processes on behalf of a customer, why, in what form, and for ho
 | IP metadata (ASN, class, country) | Third-party IP intelligence | Classification | Derived | Cached 24 h | — |
 | User-agent string | Customer backend / SDK | Device classification, IP+UA linkage | Raw | `retention_days` | Hash of IP+UA until deleted |
 | Device identifier | SDK (random UUID in localStorage + JS cookie) **and** a first-party `HttpOnly` cookie `tg_did` set by the **customer's** backend on its own domain from the `evaluate` response, sent back as `device_id_cookie` | Linkage | Salted hash only — raw UUID is never stored server-side; the raw value exists only in the API response and in the end user's browser as the customer's first-party cookie | — | Until signup deleted |
-| Fingerprint components (canvas, WebGL, audio context, fonts, screen, timezone, language, platform, client hints, hardware concurrency, touch, storage-quota bucket) | SDK | Fingerprint hash | **Discarded** after hashing; only the composite hash is stored | Not stored | Until signup deleted |
+| Fingerprint components: exactly these 13 — canvas, WebGL vendor/renderer, audio, fonts, timezone, languages, platform, hardware concurrency, device memory, touch support, colour depth, colour gamut, math precision | SDK | Fingerprint hash | **Discarded** after hashing; only the composite hash is stored | Not stored | Until signup deleted |
 | Velocity counters | Derived by TrialGuard from the hashes above (device, fingerprint, IP, IP subnet, email domain) | Account-farming detection | Integer counters keyed on existing hashes, in cache | TTL 1 h / 24 h (expire automatically) | — |
+| TLS client fingerprint (JA4) | Computed by our CDN (CloudFront) from the browser's TLS handshake with `/v1/client-tokens` | Automation / tampering evidence; future linkage corroboration | Hash of the JA4 string (describes the browser software, not the person) | `retention_days` | — |
 | Timezone | SDK | Geo/TZ mismatch rule | Raw (low sensitivity) | `retention_days` | — |
 | Automation markers (webdriver flag, plugin count, etc.) | SDK | Headless detection | Boolean flags | `retention_days` | — |
 | Behavioural timing (page load → submit, interaction present) | SDK | Bot-like behaviour | Integers/booleans | `retention_days` | — |
@@ -34,6 +35,8 @@ What TrialGuard processes on behalf of a customer, why, in what form, and for ho
 - Card numbers or any PCI data (only the PSP's opaque fingerprint, if the customer chooses to send it).
 - Biometric data of any kind (face, voice, keystroke biometrics). Never — GDPR Art. 9 special category; see §14.3.8 of the signal analysis.
 - WebAuthn / passkey credential identifiers. They are useless for linkage by design and are never requested.
+- Requests from the end user's browser to any third party. The SDK talks only to TrialGuard. The open-source FingerprintJS and BotD libraries it bundles send an "installation statistics" request to their vendor's CDN by default; the SDK always disables this (`monitoring: false`, enforced by test).
+- Fingerprint components beyond the 13 used for the composite (screen resolution, storage flags, plugins, etc. are never sent).
 - Cross-customer linkages. Hashes are salted **per tenant**, so the same email at two customers produces two different hashes and cannot be joined even internally.
 
 ## Hashing
@@ -54,9 +57,9 @@ on tenant close  all tenant data deleted within 30 days; salt destroyed
 
 | Sub-processor | Purpose | Data sent | Region |
 |---------------|---------|-----------|--------|
-| Cloud hosting provider (TBD) | Compute, database, cache | All of the above at rest | TBD (single region, disclosed) |
+| Amazon Web Services (§15.10) | Compute, database, cache, key management, CDN | All of the above at rest | EU, `eu-central-1` Frankfurt (single region, disclosed); CloudFront edge locations terminate TLS for the SDK and `/v1/client-tokens` |
 | IP intelligence provider (TBD) | ASN / VPN / datacenter classification | IP address only | Provider-dependent |
-| Error monitoring (TBD) | Crash reporting | Scrubbed — no PII in error payloads | TBD |
+| Error monitoring (self-hosted GlitchTip on our AWS account, or Sentry SaaS — decide before launch) | Crash reporting | Scrubbed — no PII in error payloads | EU |
 | Transactional email (TBD) | Dashboard account emails to the **customer**, not to end users | Customer staff email | TBD |
 
 End-user data is never sent to analytics, advertising, or marketing tools.

@@ -1,0 +1,20 @@
+/* The dashboard's palette, so docs and product read as one thing. System fonts: no font CDN. */
+:root {
+  --sl-color-accent-low: #dfe5f1;
+  --sl-color-accent: #2b4a8b;
+  --sl-color-accent-high: #1c2530;
+  --sl-color-white: #1c2530;
+  --sl-color-gray-1: #2b3540;
+  --sl-color-gray-2: #4a5561;
+  --sl-color-gray-3: #7b8590;
+  --sl-color-gray-4: #b3bcb8;
+  --sl-color-gray-5: #d3dad7;
+  --sl-color-gray-6: #e8ecea;
+  --sl-color-gray-7: #f2f4f3;
+  --sl-color-black: #fbfcfb;
+}
+:root[data-theme='dark'] {
+  --sl-color-accent-low: #1b2a4a;
+  --sl-color-accent: #8ea8e0;
+  --sl-color-accent-high: #dfe5f1;
+}

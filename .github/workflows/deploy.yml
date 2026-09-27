@@ -1,0 +1,116 @@
+name: deploy
+# Manual deploy of one environment (infra/README.md). Staging builds the images from this commit.
+# Production never builds: it promotes the exact images staging ran for this commit, and refuses
+# if there are none, so production only gets bytes that were deployed to staging first.
+#
+# Each GitHub environment ("staging", "production") holds its own settings:
+#   variables  AWS_ROLE_ARN (OIDC deploy role), AWS_REGION, DOMAIN, TOFU_BACKEND_BUCKET,
+#              optional OTEL_ENDPOINT, ALARM_EMAIL, STRIPE_PRICES (JSON object, see variables.tf)
+#   secrets    optional IPINFO_TOKEN, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, OTEL_HEADERS, SENTRY_DSN
+# Both environments are assumed to share one AWS account and region (one ECR registry).
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy. Deploy to staging first; prod promotes what staging ran.
+        type: choice
+        options: [staging, prod]
+        default: staging
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency: deploy-${{ inputs.environment }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment == 'prod' && 'production' || 'staging' }}
+    env:
+      ENV: ${{ inputs.environment }}
+      SHA: ${{ github.sha }}
+      TF_VAR_domain: ${{ vars.DOMAIN }}
+      TF_VAR_image_tag: ${{ github.sha }}
+      TF_VAR_otel_endpoint: ${{ vars.OTEL_ENDPOINT }}
+      TF_VAR_alarm_email: ${{ vars.ALARM_EMAIL }}
+      TF_VAR_stripe_prices: ${{ vars.STRIPE_PRICES || 'null' }}
+      TF_VAR_ipinfo_token: ${{ secrets.IPINFO_TOKEN }}
+      TF_VAR_stripe_secret_key: ${{ secrets.STRIPE_SECRET_KEY }}
+      TF_VAR_stripe_webhook_secret: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+      TF_VAR_otel_headers: ${{ secrets.OTEL_HEADERS }}
+      TF_VAR_sentry_dsn: ${{ secrets.SENTRY_DSN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.12.6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: docker/setup-buildx-action@v3
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push images
+        if: inputs.environment == 'staging'
+        run: |
+          for s in api worker dashboard; do
+            repo="${{ steps.ecr.outputs.registry }}/trialguard-staging-$s"
+            docker build --target "$s" -t "$repo:$SHA" .
+            docker push "$repo:$SHA"
+          done
+      - name: Promote the images staging ran
+        if: inputs.environment == 'prod'
+        run: |
+          for s in api worker dashboard; do
+            if ! aws ecr describe-images --repository-name "trialguard-staging-$s" --image-ids "imageTag=$SHA" >/dev/null 2>&1; then
+              echo "::error::No staging image trialguard-staging-$s:$SHA. Deploy this commit to staging first."
+              exit 1
+            fi
+            # Copies the manifest and layers registry-side: the same digest, not a rebuild.
+            docker buildx imagetools create \
+              --tag "${{ steps.ecr.outputs.registry }}/trialguard-prod-$s:$SHA" \
+              "${{ steps.ecr.outputs.registry }}/trialguard-staging-$s:$SHA"
+          done
+
+      - name: Apply infrastructure
+        working-directory: infra/envs/${{ inputs.environment }}
+        run: |
+          tofu init -input=false -backend-config="bucket=${{ vars.TOFU_BACKEND_BUCKET }}" -backend-config="key=trialguard/$ENV.tfstate" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="use_lockfile=true"
+          tofu apply -input=false -auto-approve
+          tofu output -json > /tmp/outputs.json
+      - name: Migrate
+        run: |
+          o=/tmp/outputs.json
+          task=$(aws ecs run-task --cluster "$(jq -r .cluster.value $o)" --task-definition "$(jq -r .migrate_task_definition.value $o)" --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[$(jq -r '.service_subnets.value|join(",")' $o)],securityGroups=[$(jq -r .service_security_group.value $o)]}" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$(jq -r .cluster.value $o)" --tasks "$task"
+          code=$(aws ecs describe-tasks --cluster "$(jq -r .cluster.value $o)" --tasks "$task" --query 'tasks[0].containers[0].exitCode' --output text)
+          test "$code" = "0"
+      - name: Wait for the new tasks
+        run: |
+          o=/tmp/outputs.json
+          cluster=$(jq -r .cluster.value $o)
+          aws ecs wait services-stable --cluster "$cluster" --services "$cluster-api" "$cluster-worker" "$cluster-dashboard"
+      - name: Publish SDK and docs
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @trialguard/sdk build
+          pnpm --filter @trialguard/docs build
+          o=/tmp/outputs.json
+          aws s3 cp packages/sdk-browser/dist/trialguard.js "s3://$(jq -r .static_buckets.value.js $o)/v1/trialguard.js" --cache-control "public, max-age=300"
+          aws s3 sync apps/docs/dist "s3://$(jq -r .static_buckets.value.docs $o)" --delete
+          for d in $(jq -r '.static_distribution_ids.value[]' $o); do aws cloudfront create-invalidation --distribution-id "$d" --paths '/*' >/dev/null; done
+      - name: Smoke test through CloudFront
+        run: |
+          o=/tmp/outputs.json
+          curl -fsS "$(jq -r .urls.value.api $o)/health" | tee /dev/stderr | jq -e '.db and .kv' >/dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$(jq -r .urls.value.app $o)/login")" = 200

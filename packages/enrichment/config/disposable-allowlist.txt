@@ -1,0 +1,2 @@
+# Domains that upstream disposable lists wrongly include (docs/09-data-sources.md §9.2).
+# Audit the top-200 domains by volume monthly and add false positives here.

@@ -1,0 +1,24 @@
+{
+  "name": "@trialguard/db",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PostgreSQL schema, migrations, row-level security and the tenant-scoped client",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pglite": "./src/pglite.ts",
+    "./migrate": "./src/migrate.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "migrate": "tsx src/cli/migrate.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.5.8",
+    "@opentelemetry/api": "^1.9.1",
+    "drizzle-orm": "^0.45.3",
+    "postgres": "^3.4.9",
+    "tsx": "^4.23.15"
+  }
+}

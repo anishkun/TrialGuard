@@ -1,0 +1,19 @@
+{
+  "name": "@trialguard/linkage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Identifier normalisation and per-tenant hashing for cross-signup linkage",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ipaddr.js": "^2.5.0",
+    "libphonenumber-js": "^1.13.13",
+    "@trialguard/engine": "workspace:*"
+  }
+}
