@@ -23,7 +23,7 @@ Sign up at the dashboard and copy two keys from **Settings → API keys**:
 | Publishable key | `tg_pk_test_…` / `tg_pk_live_…` | Your frontend. Safe to expose |
 | Secret key | `tg_sk_test_…` / `tg_sk_live_…` | Your backend only. Never in a browser |
 
-Use `test` keys until you're ready; they hit the sandbox and never affect your live data.
+Use `test` keys until you're ready; they hit the sandbox and never affect your live data. With a test key, emails such as `verify@trialguard.test` and `restrict@trialguard.test` return a fixed score, so you can build your `verify` and `restrict` handling before any real traffic arrives. The full list is in [Test mode](https://docs.trialguard.dev/guides/test-mode/).
 
 ## Step 1 — Add the browser SDK
 
@@ -55,9 +55,12 @@ When the user submits, include the token in your request to your backend:
 ```js
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const clientToken = await TrialGuard.getToken(); // resolves immediately if ready; null if SDK failed
+  // Resolves immediately if ready; null if the SDK failed. The typeof check covers the CDN script
+  // being blocked (ad blocker), when there is no TrialGuard at all.
+  const clientToken = typeof TrialGuard === 'undefined' ? null : await TrialGuard.getToken();
   await fetch('/api/signup', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password, tg_token: clientToken }),
   });
 });
@@ -123,6 +126,7 @@ pip install trialguard
 ```
 
 ```python
+import os
 from trialguard import TrialGuard
 
 tg = TrialGuard(secret_key=os.environ["TRIALGUARD_SECRET_KEY"])
@@ -170,8 +174,8 @@ curl -X POST https://api.trialguard.dev/v1/signups/evaluate \
   -d '{
     "email": "alice+trial2@gmail.com",
     "ip": "203.0.113.42",
-    "user_agent": "Mozilla/5.0 …",
-    "client_token": "tgct_v1.…",
+    "user_agent": "Mozilla/5.0 ...",
+    "client_token": "tgct_v1....",
     "device_id_cookie": "3f9c2a1e-7b4d-4e8a-9c1f-2d5e6a7b8c9d"
   }'
 ```
