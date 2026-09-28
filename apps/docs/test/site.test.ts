@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { REASON_CODES } from '@trialguard/engine';
+import { evaluate, REASON_CODES, TEST_INPUTS } from '@trialguard/engine';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const read = (p: string) => readFileSync(join(dist, p), 'utf8');
@@ -16,7 +16,7 @@ function allFiles(dir: string): string[] {
 
 describe.runIf(existsSync(dist))('built docs site', () => {
   it('has every page in the sidebar', () => {
-    for (const p of ['index.html', 'quickstart/index.html', 'concepts/how-scoring-works/index.html', 'concepts/reason-codes/index.html', 'guides/device-cookie/index.html', 'guides/shadow-mode/index.html', 'guides/privacy/index.html', 'sdks/browser/index.html', 'sdks/node/index.html', 'sdks/python/index.html', 'reference/index.html']) {
+    for (const p of ['index.html', 'quickstart/index.html', 'concepts/how-scoring-works/index.html', 'concepts/reason-codes/index.html', 'guides/test-mode/index.html', 'guides/device-cookie/index.html', 'guides/shadow-mode/index.html', 'guides/privacy/index.html', 'sdks/browser/index.html', 'sdks/node/index.html', 'sdks/python/index.html', 'reference/index.html']) {
       expect(existsSync(join(dist, p)), p).toBe(true);
     }
   });
@@ -31,6 +31,14 @@ describe.runIf(existsSync(dist))('built docs site', () => {
   it('documents every reason code the engine can emit', () => {
     const html = read('concepts/reason-codes/index.html');
     for (const code of REASON_CODES) expect(html, code).toContain(code);
+  });
+
+  it('lists every test-mode input with the score the engine gives it', () => {
+    const html = read('guides/test-mode/index.html');
+    for (const t of TEST_INPUTS) {
+      expect(html, t.name).toContain(`${t.name}@trialguard.test`);
+      expect(html, t.name).toMatch(new RegExp(`${t.name}@trialguard\\.test</code></td>\\s*<td>${evaluate({ signals: t.signals }).score}</td>`));
+    }
   });
 
   it('serves the API contract and a self-hosted Scalar', () => {

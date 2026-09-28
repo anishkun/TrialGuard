@@ -4,4 +4,5 @@ public/openapi.yaml
 public/scalar/
 src/content/docs/quickstart.md
 src/content/docs/concepts/reason-codes.md
+src/content/docs/guides/test-mode.md
 src/content/docs/sdks/

@@ -20,3 +20,4 @@ export type {
   Reason,
   VelocityThresholds,
 } from './types.ts';
+export { TEST_EMAIL_DOMAIN, TEST_INPUTS, testInputFor, type TestInput } from './test-inputs.ts';

@@ -3,6 +3,7 @@
  *
  *   docs/quickstart.md                      → src/content/docs/quickstart.md
  *   the engine's reason codes and weights   → src/content/docs/concepts/reason-codes.md
+ *   the engine's test-mode inputs           → src/content/docs/guides/test-mode.md
  *   SDK READMEs                             → src/content/docs/sdks/*.md
  *   api/openapi.yaml                        → public/openapi.yaml   (rendered by Scalar at /reference)
  *   Scalar's standalone bundle              → public/scalar/        (self-hosted: no CDN request)
@@ -11,7 +12,7 @@
  */
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { CATEGORIES, defaultRuleset, MESSAGES, REASON_CATEGORY, REASON_CODES } from '@trialguard/engine';
+import { actionForScore, CATEGORIES, defaultRuleset, evaluate, MESSAGES, REASON_CATEGORY, REASON_CODES, TEST_EMAIL_DOMAIN, TEST_INPUTS } from '@trialguard/engine';
 
 const root = new URL('../../../', import.meta.url);
 const here = new URL('../', import.meta.url);
@@ -71,6 +72,34 @@ ${sections}`;
   writeFileSync(out('src/content/docs/concepts/reason-codes.md'), page('Reason codes', 'Every rule, its weight and what it means.', body));
 }
 
+// --- Test-mode inputs (scored by the engine here, so the table is what the API returns) ----------
+{
+  const rows = TEST_INPUTS.map((t) => {
+    const r = evaluate({ signals: t.signals });
+    const reasons = r.reasons.map((x) => `\`${x.code}\` ${x.points > 0 ? '+' : ''}${x.points}`).join(', ');
+    return `| \`${t.name}@${TEST_EMAIL_DOMAIN}\` | ${r.score} | \`${actionForScore(r.score, defaultRuleset.thresholds)}\` | ${t.description}${r.gateApplied ? ' Capped by the linkage gate.' : ''} | ${reasons} |`;
+  }).join('\n');
+  const body = `With a **test** secret key (\`tg_sk_test_…\`), the emails below return a fixed score every time. Use them to build and test how your signup flow handles \`allow\`, \`verify\` and \`restrict\` before real traffic reaches you.
+
+| Email | Score | Recommended action | What it simulates | Reasons |
+|---|---|---|---|---|
+${rows}
+
+Scores are for ruleset **${defaultRuleset.version}** with default settings (\`verify\` from ${defaultRuleset.thresholds.verify}, \`restrict\` from ${defaultRuleset.thresholds.restrict}). Your thresholds decide the action, and your per-rule settings (such as treating a missing SDK as neutral, or velocity limits) apply as they would to real signups. With shadow mode on, \`action\` stays \`allow\` and \`recommended_action\` shows the value above.
+
+**How they behave**
+
+- Add a \`+tag\` to keep emails unique in your own database: \`verify+run-42@${TEST_EMAIL_DOMAIN}\` is the \`verify\` input.
+- Everything else in the request (IP address, user agent, client token) is ignored for scoring. The SDK and the \`device_id\` cookie still work as usual, so you can test those flows at the same time.
+- The signups are stored and appear in your dashboard, and \`feedback\`, \`GET\` and deletion work on them. They never link to other signups and don't count towards velocity, so they won't affect your other test signups.
+- An unknown name at \`${TEST_EMAIL_DOMAIN}\` is rejected with \`400 invalid_email\`, so a typo can't pass as a real score.
+- With a **live** key, \`${TEST_EMAIL_DOMAIN}\` is an ordinary domain (\`.test\` is reserved and can't receive mail).
+
+To test linkage for real, sign up twice in test mode from the same browser with the SDK installed: the second signup links to the first.
+`;
+  writeFileSync(out('src/content/docs/guides/test-mode.md'), page('Test mode', 'Test inputs that return a fixed score with test keys.', body));
+}
+
 // --- SDK READMEs --------------------------------------------------------------------------------
 for (const [src, dest, title, description] of [
   ['packages/sdk-browser/README.md', 'src/content/docs/sdks/browser.md', 'Browser SDK', 'Device signals and the client token, from your signup page.'],
@@ -86,4 +115,4 @@ copyFileSync(new URL('api/openapi.yaml', root), out('public/openapi.yaml'));
 // Not in the package's exports map, so copied by path from the installed package.
 copyFileSync(new URL('node_modules/@scalar/api-reference/dist/browser/standalone.js', here), out('public/scalar/standalone.js'));
 
-console.log('docs: generated quickstart, reason codes, SDK pages, openapi.yaml, scalar bundle');
+console.log('docs: generated quickstart, reason codes, test mode, SDK pages, openapi.yaml, scalar bundle');

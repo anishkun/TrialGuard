@@ -2,16 +2,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { encryptField, newId } from '@trialguard/crypto';
 import { securityEvents, signupIdentifiers, signups, usageDaily, withTenant, type Db } from '@trialguard/db';
-import { CURRENT_RULESET_VERSION, decide, evaluate as runEngine, type EngineResult, type Link, type Signals } from '@trialguard/engine';
+import { CURRENT_RULESET_VERSION, decide, evaluate as runEngine, testInputFor, TEST_EMAIL_DOMAIN, type EngineResult, type Link, type Signals, type TestInput } from '@trialguard/engine';
 import { geoTzMismatch, ipClassOf, isHeadless, type IpIntel, type IpIntelProvider, type MxResolver, type ReferenceData } from '@trialguard/enrichment';
 import { identifiersFor, normaliseEmail, normalisePhone, parseIp, type StoredIdentifier } from '@trialguard/linkage';
 import { ApiError } from '../errors.ts';
 import { type Kv, type TenantContext } from '@trialguard/core';
 import { instruments, timeStep } from '@trialguard/telemetry';
-import { findLinks, type LinkedSignup } from './linkage.ts';
+import { findLinks, type LinkageResult, type LinkedSignup } from './linkage.ts';
 import { countEvaluation, overQuota } from './quota.ts';
 import { checkClientToken, isUuid, type TokenOutcome } from './token.ts';
-import { counters, incrementVelocity, readVelocity } from './velocity.ts';
+import { counters, incrementVelocity, readVelocity, type VelocityCounts } from './velocity.ts';
 
 export interface EvaluateBody {
   email: string;
@@ -46,6 +46,7 @@ export interface EvaluateDeps {
 }
 
 const IDEMPOTENCY_TTL = 24 * 3600;
+const TEST_INPUTS_DOCS = 'https://docs.trialguard.dev/guides/test-mode/';
 const short = (buf: Buffer) => buf.subarray(0, 8).toString('hex');
 
 /**
@@ -70,6 +71,12 @@ export async function evaluateSignup(
   const ua = body.user_agent?.trim() || null;
   const recovery = body.recovery_email ? normaliseEmail(body.recovery_email) : null;
   const phone = body.phone ? normalisePhone(body.phone) : null;
+
+  // --- Documented test inputs (FR-7.4): test keys only; fixed signals, nothing linked or counted ---
+  const testInput = tenant.mode === 'test' ? testInputFor(body.email) : undefined;
+  if (testInput === null) {
+    throw new ApiError(400, 'invalid_email', `No test input has this name. Use one listed at ${TEST_INPUTS_DOCS}, e.g. verify@${TEST_EMAIL_DOMAIN}`, 'email');
+  }
 
   // --- Free-tier cap (§11.2): an unscored allow, never an error, and nothing is stored ---
   if (await overQuota(deps.kv, tenant, now)) {
@@ -114,8 +121,8 @@ export async function evaluateSignup(
 
   // --- Parallel enrichment, each with its own timeout / degradation ---
   const ref = deps.reference();
-  const domainClass = ref.email.classify(email.domain);
-  const [mxValid, domainAgeDays, intel, linkage, velocity] = await Promise.all([
+  const domainClass = testInput ? { disposable: testInput.signals.email.disposable, freeProvider: testInput.signals.email.freeProvider } : ref.email.classify(email.domain);
+  const [mxValid, domainAgeDays, intel, linkage, velocity] = testInput ? fixedEnrichment(testInput) : await Promise.all([
     domainClass.freeProvider ? Promise.resolve(true) : timeStep('mx', () => deps.mx.hasMx(email.domain)),
     domainClass.freeProvider || domainClass.disposable
       ? Promise.resolve(null)
@@ -127,7 +134,7 @@ export async function evaluateSignup(
     timeStep('velocity', () => readVelocity(deps.kv, velocityCounters)),
   ]);
 
-  const signals: Signals = {
+  const signals: Signals = testInput?.signals ?? {
     email: {
       disposable: domainClass.disposable,
       freeProvider: domainClass.freeProvider,
@@ -187,7 +194,7 @@ export async function evaluateSignup(
       normalized_hash: short(emailHash),
       domain_class: domainClass.disposable ? 'disposable' : domainClass.freeProvider ? 'free' : result.reasons.some((r) => r.code === 'EMAIL_CORPORATE') ? 'corporate' : 'unknown',
       disposable: domainClass.disposable,
-      plus_alias: email.plusAlias,
+      plus_alias: signals.email.plusAlias,
       ...(mxValid !== null && { mx_valid: mxValid }),
       domain_age_days: domainAgeDays,
     },
@@ -206,8 +213,9 @@ export async function evaluateSignup(
       ...(signals.device.storageBlocked !== null && { storage_blocked: signals.device.storageBlocked }),
       ...(pending?.timezone && { timezone: pending.timezone }),
     },
-    behaviour:
-      token.state === 'valid'
+    behaviour: testInput
+      ? { ...(testInput.signals.behaviour.timeToSubmitMs !== null && { time_to_submit_ms: testInput.signals.behaviour.timeToSubmitMs }) }
+      : token.state === 'valid'
         ? {
             time_to_submit_ms: token.timeToSubmitMs,
             token_age_ms: token.timeToSubmitMs,
@@ -267,6 +275,7 @@ export async function evaluateSignup(
         categories: result.categories,
         gate_applied: result.gateApplied,
         thresholds: tenant.settings.thresholds,
+        ...(testInput && { test_input: testInput.name }),
       },
       rulesetVersion: result.rulesetVersion,
       emailEnc: encryptField(body.email.trim(), tenant.dek, aad('email')),
@@ -280,7 +289,8 @@ export async function evaluateSignup(
       requestHash: idem?.requestHash ?? null,
       createdAt: now,
     });
-    const unique = dedupe(identifiers);
+    // A test input's identifiers are not stored, so later real test signups never link to it.
+    const unique = testInput ? [] : dedupe(identifiers);
     if (unique.length) {
       await tx.insert(signupIdentifiers).values(unique.map((i) => ({ tenantId: tenant.id, kind: i.kind, hash: i.hash, signupId: signupId! })));
     }
@@ -303,7 +313,7 @@ export async function evaluateSignup(
   });
 
   // Counters and the idempotency cache are best-effort: a Valkey hiccup must not fail a signup.
-  await incrementVelocity(deps.kv, velocityCounters).catch((err) => deps.log.warn({ err }, 'velocity increment failed'));
+  if (!testInput) await incrementVelocity(deps.kv, velocityCounters).catch((err) => deps.log.warn({ err }, 'velocity increment failed'));
   await countEvaluation(deps.kv, tenant, now).catch((err) => deps.log.warn({ err }, 'quota increment failed'));
   if (idem) {
     await deps.kv
@@ -332,6 +342,13 @@ function quotaExceeded(tenant: TenantContext, body: EvaluateBody, now: Date): Re
     evaluated_at: now.toISOString(),
     quota_exceeded: true,
   };
+}
+
+/** What enrichment would have returned for a test input: no lookups, no links, fixed counts. */
+function fixedEnrichment(t: TestInput): [boolean | null, number | null, IpIntel, LinkageResult, VelocityCounts] {
+  const { email, network, velocity } = t.signals;
+  const intel: IpIntel = { asn: null, asnOrg: null, asnClass: 'unknown', country: null, tor: network.tor, datacenter: network.datacenter, vpnProxy: network.vpnProxy };
+  return [email.mxValid, email.domainAgeDays, intel, { links: [], sequentialMatch: false }, { ...velocity, deviceIdCount: velocity.device24h, fingerprintCount: null }];
 }
 
 function behaviourSignals(token: TokenOutcome): Signals['behaviour'] {

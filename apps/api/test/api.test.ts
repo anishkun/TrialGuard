@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { tenants, withTenant } from '@trialguard/db';
+import { evaluate as runEngine, TEST_INPUTS } from '@trialguard/engine';
 import { CHROME_MAC, createHarness, sdkSignals, type Harness } from './harness.ts';
 
 let h: Harness;
@@ -428,5 +429,53 @@ describe('health', () => {
     const res = await h.app.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ db: true, kv: true, reference: { counts: { disposable: 2, tor: 1 } } });
+  });
+});
+
+describe('test-mode inputs (FR-7.4)', () => {
+  const testKey = () => ({ authorization: `Bearer ${h.org.test.secretKey}` });
+
+  it('each documented input returns its fixed score and reasons, whatever else is sent', async () => {
+    for (const t of TEST_INPUTS) {
+      const expected = runEngine({ signals: t.signals });
+      for (const extra of [{}, { ip: '185.220.101.1', user_agent: 'curl/8.0', client_token: 'garbage' }]) {
+        const { status, body } = await evaluate({ email: `${t.name}+run@trialguard.test`, ...extra }, testKey());
+        expect(status, t.name).toBe(200);
+        expect(body.score, t.name).toBe(expected.score);
+        expect(body.recommended_action, t.name).toBe(t.action);
+        expect(codes(body), t.name).toEqual(Object.fromEntries(expected.reasons.map((r) => [r.code, r.points])));
+        expect(body.linked_signups).toEqual([]);
+        // The displayed signals are the ones scored, not the literal address (`+run` is not an alias here).
+        expect(body.signals.email.plus_alias).toBe(false);
+        expect(body.signals.device.sdk_present).toBe(t.signals.device.sdkPresent);
+      }
+    }
+  });
+
+  it('never links: not to each other, and not to a later real signup from the same device', async () => {
+    const cookie = randomUUID();
+    const a = await evaluate({ email: 'restrict@trialguard.test', device_id_cookie: cookie }, testKey());
+    const b = await evaluate({ email: 'restrict@trialguard.test', device_id_cookie: cookie }, testKey());
+    expect(b.body.device_id).toBe(cookie);
+    expect(b.body.linked_signups).toEqual([]);
+    const real = await evaluate({ email: 'real.person@gmail.com', device_id_cookie: cookie }, testKey());
+    expect(real.body.linked_signups).toEqual([]);
+    expect(codes(real.body)).not.toHaveProperty('VELOCITY_DEVICE_24H');
+    const stored = await h.app.inject({ method: 'GET', url: `/v1/signups/${a.body.signup_id}`, headers: testKey() });
+    expect(stored.statusCode).toBe(200);
+  });
+
+  it('an unknown name at the test domain is an error, not an ordinary score', async () => {
+    const { status, body } = await evaluate({ email: 'restirct@trialguard.test' }, testKey());
+    expect(status).toBe(400);
+    expect(body.error).toMatchObject({ code: 'invalid_email', param: 'email' });
+    expect(body.error.message).toContain('/guides/test-mode/');
+  });
+
+  it('live keys score the test domain like any other', async () => {
+    const { status, body } = await evaluate({ email: 'restrict@trialguard.test' });
+    expect(status).toBe(200);
+    expect(codes(body)).not.toHaveProperty('DEVICE_HEADLESS');
+    expect(body.recommended_action).not.toBe('restrict');
   });
 });
