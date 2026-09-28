@@ -1,5 +1,6 @@
 /**
- * The quickstart, end to end, in a real browser (docs/quickstart.md Steps 1–2):
+ * The quickstart, end to end, in a real browser (docs/quickstart.md Steps 1–2). The signup page is
+ * built from the quickstart's own browser code blocks (NFR-7.3):
  *
  *   customer page (localhost:A) ── tg.js via the async `tgq` snippet ──► TrialGuard API (127.0.0.1:B)
  *        │  form submit with tg_token                                            ▲
@@ -16,6 +17,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser } from 'playwright-core';
 import { createHarness, type Harness } from './harness.ts';
+import { block, fill } from './quickstart-blocks.ts';
 
 const CHANNELS: Array<{ channel: 'chrome' | 'msedge'; paths: string[] }> = [
   {
@@ -63,6 +65,8 @@ describe.runIf(canRun)(`browser SDK end to end (${installed?.channel ?? 'no brow
       } else if (req.url === '/' || req.url?.startsWith('/?')) {
         res.writeHead(200, { 'content-type': 'text/html' }).end(signupPage(publishableKey, api));
       } else if (req.url === '/api/signup' && req.method === 'POST') {
+        // Like express.json(): a body without a JSON content type is not parsed.
+        if (!req.headers['content-type']?.startsWith('application/json')) return void res.writeHead(415).end();
         const body = JSON.parse(await readBody(req)) as { email: string; tg_token: string | null };
         const cookie = /(?:^|;\s*)tg_did=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
         const r = await fetch(`${api}/v1/signups/evaluate`, {
@@ -165,32 +169,38 @@ describe.runIf(canRun)(`browser SDK end to end (${installed?.channel ?? 'no brow
     expect(result.reasons.map((r) => r.code)).toContain('DEVICE_SDK_ABSENT');
     await context.close();
   }, 60_000);
+
+  it('with the SDK script blocked (ad blocker) the form still submits, with no token', async () => {
+    const context = await browser.newContext();
+    await context.route('**/trialguard.js', (route) => route.abort());
+    const result = await signUp(context, 'adblock.user@gmail.com');
+    expect(result.signals.device.sdk_present).toBe(false);
+    expect(result.reasons.map((r) => r.code)).toContain('DEVICE_SDK_ABSENT');
+    await context.close();
+  }, 60_000);
 });
 
 function signupPage(publishableKey: string, apiBase: string): string {
+  // Step 1's CDN snippet, served from the test site and pointed at the test API.
+  let head = block('html', 'tgq.push');
+  head = fill(head, 'https://js.trialguard.dev/v1/trialguard.js', '/trialguard.js');
+  head = fill(head, "{ publishableKey: 'tg_pk_test_…' }", `{ publishableKey: ${JSON.stringify(publishableKey)}, apiBase: ${JSON.stringify(apiBase)} }`);
+  // Step 1's submit handler, verbatim. It expects the reader's `form`, `email` and `password`.
+  const submit = block('js', 'TrialGuard.getToken()');
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>Acme — start your trial</title>
-<script src="/trialguard.js" async></script>
-<script>
-  window.tgq = window.tgq || [];
-  tgq.push(['init', { publishableKey: ${JSON.stringify(publishableKey)}, apiBase: ${JSON.stringify(apiBase)} }]);
-</script></head>
+${head}</head>
 <body>
   <form id="signup">
     <input id="email" type="email" autocomplete="off">
     <button id="submit" type="submit">Start free trial</button>
   </form>
   <script>
-    document.getElementById('signup').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const tgToken = window.TrialGuard ? await window.TrialGuard.getToken() : null;
-      await fetch('/api/signup', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: document.getElementById('email').value, tg_token: tgToken }),
-      });
-    });
-  </script>
+    const form = document.getElementById('signup');
+    let email = '';
+    const password = 'hunter2';
+    form.addEventListener('input', () => { email = document.getElementById('email').value; });
+${submit}  </script>
 </body></html>`;
 }
 

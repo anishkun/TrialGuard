@@ -1,10 +1,10 @@
 # Next steps
 
-Status of the build and what to pick up next. Updated 25 September 2026, after billing, the Free-tier quota, observability, staging, the WAF and the dashboard follow-ups landed. Design decisions and deviations are logged in [15-architecture.md §15.16](15-architecture.md). For planned against built, requirement by requirement, see [16-build-status.md](16-build-status.md).
+Status of the build and what to pick up next. Updated 28 September 2026, after test mode (FR-7.4) and running the quickstart's code blocks in CI (NFR-7.3) landed. Design decisions and deviations are logged in [15-architecture.md §15.16](15-architecture.md). For planned against built, requirement by requirement, see [16-build-status.md](16-build-status.md).
 
 ## Built and verified
 
-290 tests pass locally (272 JavaScript, 18 Python). 14 of them run in a real browser, and 4 need a real Valkey (they run in CI).
+306 tests pass locally (288 JavaScript, 18 Python). 15 of them run in a real browser, and 4 need a real Valkey (they run in CI).
 
 | Area | Where | How it is verified |
 |---|---|---|
@@ -20,8 +20,16 @@ Status of the build and what to pick up next. Updated 25 September 2026, after b
 | Billing | `apps/dashboard/lib/billing.ts`, `report-usage` job | Checkout, portal, upgrade, webhook signature, out-of-order and superseded events, meter reporting, against an in-memory Stripe |
 | Telemetry | `packages/telemetry` | Metrics per step in-process; a real OTLP export and a real Sentry envelope, checked for PII |
 | Dashboard | `apps/dashboard` | Data-layer tests, plus an 11-step real-browser journey: onboarding checklist, CSV export, security events, billing page, cross-organisation isolation |
-| Docs site | `apps/docs` | Build test: every page present, every reason code documented, no third-party requests |
+| Docs site | `apps/docs` | Build test: every page present, every reason code documented, the test-mode table matches the engine, no third-party requests |
+| Test mode (FR-7.4) | `packages/engine/src/test-inputs.ts`, `apps/api` | Each input reaches its documented action; the API returns the engine's score whatever else is sent; nothing links or counts; live keys unaffected |
+| Quickstart (NFR-7.3) | `docs/quickstart.md` | Its Node, Python, cURL, feedback and deletion blocks run against the real API, and its browser blocks in Chrome, including with the SDK script blocked |
 | Infrastructure | `infra/` | `tofu fmt` and `tofu validate` for staging and production (OpenTofu 1.12.6, AWS provider 6.x) |
+
+Found by running the quickstart's own code blocks (28 September), and fixed in the doc:
+- The browser `fetch` sent JSON without a `Content-Type`, so an Express backend got an empty body.
+- With the CDN script blocked (ad blocker), `TrialGuard.getToken()` threw after `preventDefault()`, so the signup never went through.
+- The Python block used `os.environ` without `import os`.
+- The cURL body's `…` placeholders are sent as invalid UTF-8 by Git Bash's curl on Windows; they are ASCII now.
 
 Verified on 25 September, and no longer open:
 - **Real Postgres and Valkey.** With `docker compose`, the stack ran against real Postgres and Valkey:
@@ -58,8 +66,6 @@ Verified on 25 September, and no longer open:
 7. **Teams and roles** in the dashboard (deferred in docs/10).
 8. **Load test** against staging: 100 evaluations per second per tenant (NFR-1.4). Not measured yet.
 9. **Publish the SDKs** to npm (`@trialguard/sdk`, `@trialguard/node`) and PyPI (`trialguard`).
-10. **Test-mode input table** (FR-7.4): documented inputs with fixed scores for test keys.
-11. **Quickstart code blocks run in CI** (NFR-7.3). CI already runs the whole flow in a browser, but not the doc's own snippets.
 
 ## Open decisions for the team
 

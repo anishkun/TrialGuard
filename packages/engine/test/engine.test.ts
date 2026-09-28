@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { stringify, parse } from 'yaml';
-import { actionForScore, decide, defaultRuleset, evaluate, parseRuleset, REASON_CODES, rulesetByVersion, type Reason } from '../src/index.ts';
+import { actionForScore, decide, defaultRuleset, evaluate, parseRuleset, REASON_CODES, rulesetByVersion, TEST_INPUTS, testInputFor, type Reason } from '../src/index.ts';
 import { INFORMATIONAL_CODES } from '../src/codes.ts';
 import { scenarios, signals } from './scenarios.ts';
 
@@ -253,6 +253,30 @@ describe('embedded rulesets', () => {
     const dir = new URL('../ruleset/', import.meta.url);
     const files = readdirSync(dir).filter((f) => f.endsWith('.yaml'));
     expect(Object.keys(RULESET_SOURCES).sort()).toEqual(files.map((f) => f.replace(/\.yaml$/, '')).sort());
-    for (const f of files) expect(RULESET_SOURCES[f.replace(/\.yaml$/, '')]).toBe(readFileSync(new URL(f, dir), 'utf8'));
+    // Line endings aside: a Windows checkout (core.autocrlf) has CRLF files, the embedded copy is LF.
+    for (const f of files) expect(RULESET_SOURCES[f.replace(/\.yaml$/, '')]?.replace(/\r\n/g, '\n')).toBe(readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n'));
+  });
+});
+
+describe('test-mode inputs (FR-7.4)', () => {
+  it('each input produces the action it is documented to demonstrate', () => {
+    for (const t of TEST_INPUTS) {
+      expect(actionForScore(evaluate({ signals: t.signals }).score, defaults), t.name).toBe(t.action);
+    }
+  });
+
+  it('cover allow, verify, restrict and the linkage gate', () => {
+    const results = TEST_INPUTS.map((t) => ({ t, r: evaluate({ signals: t.signals }) }));
+    expect(new Set(TEST_INPUTS.map((t) => t.action))).toEqual(new Set(['allow', 'verify', 'restrict']));
+    expect(results.find(({ t }) => t.name === 'gated')!.r.gateApplied).toBe(true);
+    expect(reasonMap(results.find(({ t }) => t.name === 'allow')!.r.reasons)).toEqual({ EMAIL_CORPORATE: -10 });
+  });
+
+  it('are selected by the local part at trialguard.test, with an optional +tag', () => {
+    expect(testInputFor('restrict@trialguard.test')?.name).toBe('restrict');
+    expect(testInputFor(' Verify+run-42@TrialGuard.test ')?.name).toBe('verify');
+    expect(testInputFor('nope@trialguard.test')).toBeNull();
+    expect(testInputFor('restrict@gmail.com')).toBeUndefined();
+    expect(testInputFor('restrict@trialguard.test.evil.com')).toBeUndefined();
   });
 });

@@ -12,7 +12,7 @@ export default defineConfig({
       pagination: true,
       sidebar: [
         { label: 'Start', items: ['quickstart', 'concepts/how-scoring-works', 'concepts/reason-codes'] },
-        { label: 'Guides', items: ['guides/device-cookie', 'guides/shadow-mode', 'guides/privacy'] },
+        { label: 'Guides', items: ['guides/test-mode', 'guides/device-cookie', 'guides/shadow-mode', 'guides/privacy'] },
         { label: 'SDKs', items: ['sdks/browser', 'sdks/node', 'sdks/python'] },
         { label: 'API reference', link: '/reference/' },
       ],

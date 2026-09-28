@@ -423,7 +423,10 @@ components:
           type: string
           format: email
           maxLength: 254
-          description: Raw email as entered. TrialGuard normalises it.
+          description: |
+            Raw email as entered. TrialGuard normalises it. With a test key, `<name>@trialguard.test`
+            selects a documented test input with a fixed score (docs: Test mode); an unknown name
+            there is `400 invalid_email`.
         ip:
           type: string
           maxLength: 45
