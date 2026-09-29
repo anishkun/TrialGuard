@@ -154,7 +154,7 @@ In the order they unblock design partners:
 1. **Deploy.** A first `tofu apply` of staging, then production, and a first run of the deploy workflow. Needs an AWS account and an OIDC deploy role.
 2. **Turn on the rest of the network signals.** Set the IPinfo Lite token. Then run the §9.1 VPN vendor bake-off and plug in the winner.
 3. **Billing for real.** A Stripe test-mode run in staging: checkout, upgrade, cancellation, a day of metered usage.
-4. **Load test against staging** (NFR-1.4). The harness exists and passes on a CI runner. Size the Fargate tasks from a staging run, and add load shedding.
+4. **Load test against staging** (NFR-1.4). The harness exists and passes on a CI runner. Size the Fargate tasks from a staging run, and tune the load-shedding cap from it.
 5. **Publish the SDKs** to npm and PyPI, and the browser bundle to the CDN (the deploy workflow does the CDN).
 6. **Self-serve downgrades** and switching new sign-ups to the Free plan once billing is live.
 7. **Email verification** on dashboard sign-up, after choosing an email provider.
