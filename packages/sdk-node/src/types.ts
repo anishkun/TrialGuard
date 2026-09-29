@@ -123,8 +123,11 @@ export class TrialGuardError extends Error {
     this.name = 'TrialGuardError';
   }
 
-  /** Worth retrying: transport problems, rate limiting and server errors. */
+  /**
+   * Worth retrying: transport problems, rate limiting and server errors. Not `overloaded`: the
+   * API is shedding load, and a retry would only add to it.
+   */
   get retryable(): boolean {
-    return this.status === null || this.status === 429 || this.status >= 500;
+    return (this.status === null || this.status === 429 || this.status >= 500) && this.code !== 'overloaded';
   }
 }

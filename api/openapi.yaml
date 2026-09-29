@@ -170,6 +170,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/IdempotencyConflict' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Overloaded' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /signups/{signup_id}:
@@ -318,6 +319,7 @@ paths:
                     description: Tokens are valid for 15 minutes.
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Overloaded' }
 
   /client-tokens/interaction:
     post:
@@ -345,6 +347,7 @@ paths:
           description: Recorded (or ignored).
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Overloaded' }
 
   /settings:
     get:
@@ -888,6 +891,7 @@ components:
                 - not_found
                 - idempotency_conflict
                 - rate_limited
+                - overloaded
                 - internal_error
             message: { type: string }
             param:
@@ -920,6 +924,16 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     RateLimited:
       description: Per-key rate limit exceeded. Retry after the `Retry-After` header.
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Overloaded:
+      description: |
+        The API is shedding load and refused this request before doing any work. Treat it like
+        a timeout: fail open, and do not retry it (a retry adds to the overload). The SDKs do both.
       headers:
         Retry-After:
           schema: { type: integer }

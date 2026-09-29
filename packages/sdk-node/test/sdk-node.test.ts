@@ -122,6 +122,13 @@ describe('signups.evaluate', () => {
     expect(key(calls[0]!)).toBe(key(calls[1]!));
   });
 
+  it('does not retry 503 overloaded (a retry adds to the overload) and fails open at once', async () => {
+    const { fn, calls } = mockFetch(() => json({ error: { code: 'overloaded', message: 'shedding' } }, 503));
+    const r = await new TrialGuard({ secretKey: SK, fetch: fn }).signups.evaluate({ email: 'a@b.co' });
+    expect(calls).toHaveLength(1);
+    expect(r).toMatchObject({ failedOpen: true, action: 'allow', error: { status: 503, code: 'overloaded', retryable: false } });
+  });
+
   it('does not retry a 400 (a retry cannot fix it) and still fails open', async () => {
     const { fn, calls } = mockFetch(() => json({ error: { code: 'invalid_email', message: 'bad', param: 'email' } }, 400));
     const r = await new TrialGuard({ secretKey: SK, fetch: fn }).signups.evaluate({ email: 'nope' });

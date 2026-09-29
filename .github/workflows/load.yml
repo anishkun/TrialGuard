@@ -18,8 +18,13 @@ on:
       tenants:
         description: Number of tenants driven at once
         default: '1'
+  # Also on changes to the code on the evaluate path, as a performance regression check.
   pull_request:
-    paths: [scripts/load-test.mjs, .github/workflows/load.yml]
+    paths:
+      - scripts/load-test.mjs
+      - .github/workflows/load.yml
+      - apps/api/src/**
+      - packages/{core,crypto,db,engine,enrichment,linkage,telemetry}/src/**
 
 jobs:
   load:

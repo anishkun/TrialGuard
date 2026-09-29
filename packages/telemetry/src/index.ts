@@ -149,6 +149,7 @@ export const instruments = lazy(() => {
     enrichmentDuration: m.createHistogram('tg.enrichment.duration', { unit: 'ms', description: 'Latency of each enrichment step of an evaluation' }),
     enrichmentErrors: m.createCounter('tg.enrichment.errors', { description: 'Enrichment steps that failed (the evaluation degrades, it does not fail)' }),
     cacheLookups: m.createCounter('tg.cache.lookups', { description: 'Enrichment cache lookups by cache and result (hit, miss)' }),
+    shed: m.createCounter('tg.http.shed', { description: 'Scoring requests refused under overload (503) or dropped because the client had gone' }),
     evaluations: m.createCounter('tg.evaluations', { description: 'Evaluations by mode and recommended action' }),
     jobs: m.createCounter('tg.worker.jobs', { description: 'Worker jobs by name and outcome' }),
     jobDuration: m.createHistogram('tg.worker.job.duration', { unit: 'ms', description: 'Worker job run time' }),
