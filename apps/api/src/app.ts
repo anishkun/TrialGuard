@@ -96,16 +96,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const shedder = deps.shedder ?? NEVER_SHED;
   app.addHook('onRequest', async (req, reply) => {
     if (!req.routeOptions.config.shed || req.method === 'OPTIONS') return;
-    // The client gave up while this waited in the queue: nobody will read the answer.
-    if (req.raw.socket?.destroyed) {
-      instruments().shed.add(1, { reason: 'client_gone' });
-      return reply.hijack();
-    }
-    if (shedder.shouldShed()) {
-      instruments().shed.add(1, { reason: 'overloaded' });
+    const done = shedder.admit();
+    if (!done) {
+      instruments().shed.add(1);
       reply.header('retry-after', '1');
       throw new ApiError(503, 'overloaded', 'Temporarily overloaded. Fail open on the client and do not retry.');
     }
+    // Answered or abandoned, the raw response closes exactly once either way.
+    reply.raw.once('close', done);
   });
 
   // --- Auth: bearer API key → tenant context. Scope per route (NFR-3.2) ---

@@ -46,9 +46,11 @@ const Env = z
     /** Per client IP; the SDK asks for one token per page view. */
     RATE_LIMIT_CLIENT_TOKENS_PER_IP_PER_MINUTE: z.coerce.number().int().positive().default(30),
     /**
-     * Load shedding: refuse a share of scoring requests while the event loop's p99 delay is over
-     * this many milliseconds (src/shedding.ts). 0 turns shedding off.
+     * Load shedding (src/shedding.ts): refuse scoring requests beyond this many in flight per
+     * process, and a growing share while the event loop lags by more than SHED_EVENT_LOOP_LAG_MS.
+     * 0 turns either signal off.
      */
+    SHED_MAX_INFLIGHT: z.coerce.number().int().min(0).default(100),
     SHED_EVENT_LOOP_LAG_MS: z.coerce.number().int().min(0).default(100),
     REFERENCE_RELOAD_SECONDS: z.coerce.number().int().min(30).default(300),
     /** S3 bucket the worker publishes reference data to; API tasks sync from it. Unset → local dir only. */
