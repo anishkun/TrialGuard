@@ -24,6 +24,15 @@ on:
 jobs:
   load:
     runs-on: ubuntu-latest
+    # On a PR: the NFR itself (one tenant at 100/s, must pass), and two tenants at 100/s each
+    # through one API process, as a headroom reading that is reported but does not fail the run.
+    # By hand: the one run the inputs describe.
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"rate":"{0}","tenants":"{1}","required":true}}]', inputs.rate, inputs.tenants) || '[{"rate":"100","tenants":"1","required":true},{"rate":"100","tenants":"2","required":false}]') }}
+    continue-on-error: ${{ !matrix.run.required }}
+    name: load (${{ matrix.run.tenants }} × ${{ matrix.run.rate }}/s)
     services:
       postgres:
         image: postgres:16-alpine
@@ -40,9 +49,9 @@ jobs:
           --health-cmd "valkey-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       OWNER_URL: postgres://postgres:dev@localhost:5432/trialguard
-      RATE: ${{ inputs.rate || '100' }}
+      RATE: ${{ matrix.run.rate }}
       DURATION: ${{ inputs.duration || '60' }}
-      TENANTS: ${{ inputs.tenants || '1' }}
+      TENANTS: ${{ matrix.run.tenants }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -93,7 +102,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: load-test
+          name: load-test-${{ matrix.run.tenants }}x${{ matrix.run.rate }}
           path: |
             ${{ runner.temp }}/load.json
             ${{ runner.temp }}/api.log
