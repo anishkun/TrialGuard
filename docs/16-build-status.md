@@ -1,6 +1,6 @@
 # 16. Build status: what the MVP set out to build, and what is built
 
-**Status as of 28 September 2026.** Everything below is on `main`, and CI passes. There are 306 tests: 288 JavaScript and 18 Python.
+**Status as of 28 September 2026.** Everything below is on `main`, and CI passes. There are 310 tests: 292 JavaScript and 18 Python.
 - **What was planned:** [03-scope.md](03-scope.md) §3.2, [04-requirements.md](04-requirements.md) and [11-pricing.md](11-pricing.md) §11.4.
 - **How it was built:** [15-architecture.md](15-architecture.md), with every deviation logged in §15.16.
 - **What to do next:** [next-steps.md](next-steps.md).
@@ -21,7 +21,7 @@ Status key:
 | Could functional requirements (3) | CSV export built, per-customer weights partial, Go/Ruby/PHP SDKs not built |
 | Non-functional requirements (28) | 26 built (4 of them need a first AWS deploy to confirm); NFR-4.1 partial; NFR-1.4 (100 evaluations/s) not load-tested |
 | Not in the MVP plan, but needed to launch (§11.4) | Free-tier quota, Stripe billing, telemetry and alarms, staging, WAF, promotion deploys |
-| Blocked on something outside the code | AWS account, Stripe account, IPinfo token, VPN vendor bake-off, email provider, a Mac for WebKit |
+| Blocked on something outside the code | AWS account, Stripe account, IPinfo token, VPN vendor bake-off, email provider, iOS devices for the Safari checks (issue #5) |
 
 ## 16.2 MVP scope (§3.2), item by item
 
@@ -158,5 +158,5 @@ In the order they unblock design partners:
 5. **Publish the SDKs** to npm and PyPI, and the browser bundle to the CDN (the deploy workflow does the CDN).
 6. **Self-serve downgrades** and switching new sign-ups to the Free plan once billing is live.
 7. **Email verification** on dashboard sign-up, after choosing an email provider.
-8. **WebKit run** of the Safari storage case.
+8. **Safari on iOS** and the real 7-day wipe (issue #5). WebKit runs in CI, and macOS Safari has been checked by hand.
 9. **Legal:** counsel review of the DPA and disclosures.

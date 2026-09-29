@@ -8,14 +8,16 @@
  *   customer backend (localhost:A /signup) ── evaluate (secret key) ─────────────┘
  *        └─ Set-Cookie: tg_did=<device_id>; HttpOnly …   (§8.9 dual write)
  *
- * Page and API are different origins, so CORS is exercised for real. Uses an installed Chrome or
- * Edge through playwright-core (no browser download); skipped if neither exists.
+ * Page and API are different origins, so CORS is exercised for real. Runs in every engine found:
+ * an installed Chrome or Edge, and Playwright's WebKit (Safari's engine) if it has been installed
+ * with `playwright-core install webkit`. Engines that are missing are skipped, unless named in
+ * TG_E2E_REQUIRE (CI sets it, so a missing browser fails instead of silently skipping).
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser } from 'playwright-core';
+import { chromium, webkit, type Browser } from 'playwright-core';
 import { createHarness, type Harness } from './harness.ts';
 import { block, fill } from './quickstart-blocks.ts';
 
@@ -32,7 +34,22 @@ const CHANNELS: Array<{ channel: 'chrome' | 'msedge'; paths: string[] }> = [
 ];
 const installed = CHANNELS.find((c) => c.paths.some((p) => existsSync(p)));
 const sdkBundle = new URL('../../../packages/sdk-browser/dist/trialguard.js', import.meta.url);
-const canRun = !!installed && existsSync(sdkBundle);
+
+interface Engine {
+  name: string;
+  available: boolean;
+  launch: () => Promise<Browser>;
+}
+const ENGINES: Engine[] = [
+  { name: installed?.channel ?? 'chrome', available: !!installed, launch: () => chromium.launch({ channel: installed!.channel, headless: true }) },
+  { name: 'webkit', available: existsSync(webkit.executablePath()), launch: () => webkit.launch({ headless: true }) },
+];
+const required = (process.env.TG_E2E_REQUIRE ?? '').split(',').filter(Boolean);
+for (const name of required) {
+  const engine = ENGINES.find((e) => e.name === name);
+  if (!engine?.available) throw new Error(`TG_E2E_REQUIRE names ${name}, but it is not installed`);
+  if (!existsSync(sdkBundle)) throw new Error('TG_E2E_REQUIRE is set, but the SDK bundle is not built');
+}
 
 type EvaluateResult = {
   signup_id: string;
@@ -44,7 +61,8 @@ type EvaluateResult = {
   signals: { device: Record<string, unknown>; behaviour: Record<string, unknown> };
 };
 
-describe.runIf(canRun)(`browser SDK end to end (${installed?.channel ?? 'no browser'})`, () => {
+describe.each(ENGINES)('browser SDK end to end ($name)', (engine) => {
+  if (!engine.available || !existsSync(sdkBundle)) return void it.skip(`${engine.name} is not installed`);
   let h: Harness;
   let browser: Browser;
   let api: string;
@@ -94,7 +112,7 @@ describe.runIf(canRun)(`browser SDK end to end (${installed?.channel ?? 'no brow
     });
     await new Promise<void>((resolve) => site.listen(0, 'localhost', resolve));
     siteUrl = `http://localhost:${(site.address() as AddressInfo).port}`;
-    browser = await chromium.launch({ channel: installed!.channel, headless: true });
+    browser = await engine.launch();
   }, 60_000);
 
   afterAll(async () => {
@@ -140,7 +158,10 @@ describe.runIf(canRun)(`browser SDK end to end (${installed?.channel ?? 'no brow
     const second = await signUp(context, 'someone.else@gmail.com');
     expect(second.device_id).toBe(first.device_id);
     expect(second.signals.device.device_id_source).toBe('both');
-    expect(second.linked_signups).toEqual([
+    // If `fingerprint` is missing, compare the hashes: a component that timed out on one visit
+    // (a slow cold start) drops out of the composite and changes it.
+    const hashes = `fingerprint_hash: ${first.signals.device.fingerprint_hash} then ${second.signals.device.fingerprint_hash}`;
+    expect(second.linked_signups, hashes).toEqual([
       expect.objectContaining({ signup_id: first.signup_id, matched_on: expect.arrayContaining(['device_id', 'fingerprint']) }),
     ]);
     expect(second.reasons.map((r) => r.code)).toContain('LINK_DEVICE_ID_EXPIRED_TRIAL');

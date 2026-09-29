@@ -16,6 +16,8 @@ jobs:
           --health-cmd "valkey-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       VALKEY_URL: redis://localhost:6379
+      # The browser tests fail, rather than skip, if either engine is missing.
+      TG_E2E_REQUIRE: chrome,webkit
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -29,6 +31,8 @@ jobs:
           python-version: '3.12'
       - run: pip install -e "sdks/python[test]"
       - run: pnpm install --frozen-lockfile
+      # Playwright's WebKit (Safari's engine) for the browser SDK tests; Chrome is preinstalled.
+      - run: pnpm --filter @trialguard/api exec playwright-core install --with-deps webkit
       - run: pnpm typecheck
       - run: pnpm test
       - name: Licence check (no AGPL/SSPL/BSL in production dependencies — §15.13)
