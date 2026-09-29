@@ -64,7 +64,12 @@ Verified on 25 September, and no longer open:
 5. **Email verification on dashboard sign-up.** Better Auth supports it, but it needs a transactional-email sub-processor, which has not been chosen.
 6. **Grafana boards and alert rules** for the exported metrics: enrichment latency and errors per step, cache hit rate, reference staleness.
 7. **Teams and roles** in the dashboard (deferred in docs/10).
-8. **Load test** against staging: 100 evaluations per second per tenant (NFR-1.4). Not measured yet.
+8. **Load test against staging** (NFR-1.4). The harness is built: `pnpm load-test` against any API, and the `load` workflow on a Linux runner.
+   - **Runner results:** one API process with real Postgres and Valkey passes at 100/s for one tenant. Two runs gave p95 101 and 198 ms and p99 369 and 574 ms, with every request answered.
+   - **Past capacity:** at 200/s through one process (two tenants at 100/s each), it collapses rather than degrading, because it keeps working on requests clients have abandoned.
+   - **Still to do:**
+     - measure one 0.5 vCPU Fargate task, which has half the CPU of the runner's process, and size the tasks and autoscaling from that;
+     - add load shedding, so that overload returns fast `503`s (the SDKs fail open) instead of a collapse.
 9. **Publish the SDKs** to npm (`@trialguard/sdk`, `@trialguard/node`) and PyPI (`trialguard`).
 
 ## Open decisions for the team
