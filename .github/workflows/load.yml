@@ -51,8 +51,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # A list that fails to download (the Tor list is sometimes unreachable from runners) only
+      # means its rules can't fire; the load on the API is the same.
       - name: Reference data (disposable, Tor, VPN and datacenter lists)
-        run: pnpm refresh-data
+        run: pnpm refresh-data || echo "::warning::Some reference lists failed to download"
       - name: Schema, login roles and test organisations
         run: |
           DATABASE_OWNER_URL=$OWNER_URL TG_API_DB_PASSWORD=dev TG_WORKER_DB_PASSWORD=dev TG_DASHBOARD_DB_PASSWORD=dev \
@@ -81,6 +83,7 @@ jobs:
       - name: Summary
         if: always()
         run: |
+          [ -s "$RUNNER_TEMP/load.json" ] || { echo "No load-test result (an earlier step failed)." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           node -e "
             const r = JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/load.json', 'utf8'));
             const rows = r.tenants.map((t) => '| ' + [t.tenant, t.requests, t.ok, t.latency_ms.p50, t.latency_ms.p95, t.latency_ms.p99, t.latency_ms.max, JSON.stringify(t.statuses)].join(' | ') + ' |');
