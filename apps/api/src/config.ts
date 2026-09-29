@@ -38,6 +38,13 @@ const Env = z
         ctx.addIssue({ code: 'custom', message: 'TRUST_PROXY must be false, true or a hop count' });
         return z.NEVER;
       }),
+    /**
+     * Per-tenant `evaluate` limit. NFR-1.4 is 100/s per tenant, so the default is twice that:
+     * a tenant at the target must never see a 429.
+     */
+    RATE_LIMIT_EVALUATE_PER_MINUTE: z.coerce.number().int().positive().default(12_000),
+    /** Per client IP; the SDK asks for one token per page view. */
+    RATE_LIMIT_CLIENT_TOKENS_PER_IP_PER_MINUTE: z.coerce.number().int().positive().default(30),
     REFERENCE_RELOAD_SECONDS: z.coerce.number().int().min(30).default(300),
     /** S3 bucket the worker publishes reference data to; API tasks sync from it. Unset → local dir only. */
     TG_REFERENCE_BUCKET: z.string().optional(),

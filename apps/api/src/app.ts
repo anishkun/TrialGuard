@@ -106,7 +106,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     global: false,
     ...(deps.rateLimitRedis && { redis: deps.rateLimitRedis, nameSpace: 'rl:', skipOnError: true }),
   });
-  const limits = deps.rateLimits ?? { evaluatePerMinute: 6000, clientTokensPerIpPerMinute: 30 };
+  const limits = deps.rateLimits ?? { evaluatePerMinute: 12_000, clientTokensPerIpPerMinute: 30 };
   const perTenant = (req: FastifyRequest) => req.tenant?.id ?? req.ip;
 
   // The dashboard's onboarding checklist ticks "SDK installed" off this. Written once per tenant

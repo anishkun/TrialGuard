@@ -112,6 +112,7 @@ const app = await buildApp({
     ...(config.VALKEY_URL && { schedule: rdapScheduler(new Queue<RdapJob>(QUEUES.rdap, { connection: queueConnection(config.VALKEY_URL) })) }),
   }),
   trustProxy: config.TRUST_PROXY,
+  rateLimits: { evaluatePerMinute: config.RATE_LIMIT_EVALUATE_PER_MINUTE, clientTokensPerIpPerMinute: config.RATE_LIMIT_CLIENT_TOKENS_PER_IP_PER_MINUTE },
   ...(kv instanceof ValkeyKv && { rateLimitRedis: kv.redis }),
   logger: {
     level: config.LOG_LEVEL,
