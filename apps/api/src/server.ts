@@ -7,6 +7,7 @@ import { connectPostgres, type Db } from '@trialguard/db';
 import { DATASETS, DnsMxResolver, LayeredIpIntel, loadReferenceData, RdapClient, type ReferenceData } from '@trialguard/enrichment';
 import { observeReferenceData, startTelemetry } from '@trialguard/telemetry';
 import { buildApp } from './app.ts';
+import { shedder } from './shedding.ts';
 import { loadConfig } from './config.ts';
 import { Queue } from 'bullmq';
 import {
@@ -112,6 +113,9 @@ const app = await buildApp({
     ...(config.VALKEY_URL && { schedule: rdapScheduler(new Queue<RdapJob>(QUEUES.rdap, { connection: queueConnection(config.VALKEY_URL) })) }),
   }),
   trustProxy: config.TRUST_PROXY,
+  ...((config.SHED_MAX_INFLIGHT > 0 || config.SHED_EVENT_LOOP_LAG_MS > 0) && {
+    shedder: shedder({ maxInflight: config.SHED_MAX_INFLIGHT || Infinity, targetLagMs: config.SHED_EVENT_LOOP_LAG_MS }),
+  }),
   rateLimits: { evaluatePerMinute: config.RATE_LIMIT_EVALUATE_PER_MINUTE, clientTokensPerIpPerMinute: config.RATE_LIMIT_CLIENT_TOKENS_PER_IP_PER_MINUTE },
   ...(kv instanceof ValkeyKv && { rateLimitRedis: kv.redis }),
   logger: {

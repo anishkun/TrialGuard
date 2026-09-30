@@ -141,6 +141,14 @@ def test_retries_once_with_the_same_idempotency_key():
     assert calls[0].headers["idempotency-key"] == calls[1].headers["idempotency-key"]
 
 
+def test_does_not_retry_503_overloaded():
+    tg, calls = client(lambda r: httpx.Response(503, json={"error": {"code": "overloaded", "message": "shedding"}}))
+    r = tg.signups.evaluate(email="a@b.co")
+    assert len(calls) == 1
+    assert r.failed_open is True and r.action == "allow"
+    assert (r.error.status, r.error.code, r.error.retryable) == (503, "overloaded", False)
+
+
 def test_does_not_retry_a_400():
     tg, calls = client(lambda r: httpx.Response(400, json={"error": {"code": "invalid_email", "message": "bad", "param": "email"}}))
     r = tg.signups.evaluate(email="nope")

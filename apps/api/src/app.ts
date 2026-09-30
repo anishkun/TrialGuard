@@ -13,6 +13,7 @@ import { type Kv, parseSettings, PLAN_FEATURES, SettingsPatchSchema, type Tenanc
 import { inSpan, instruments, reportError } from '@trialguard/telemetry';
 import { loadContract } from './openapi.ts';
 import { signupRecord } from './records.ts';
+import { NEVER_SHED, type Shedder } from './shedding.ts';
 
 export interface AppDeps {
   db: Db;
@@ -29,6 +30,8 @@ export interface AppDeps {
   rateLimits?: { evaluatePerMinute: number; clientTokensPerIpPerMinute: number };
   /** Valkey for rate-limit counters, shared by every API task. Unset: per-process (dev, tests). */
   rateLimitRedis?: RateLimitPluginOptions['redis'];
+  /** Refuses a share of scoring requests when the process falls behind. Unset: never sheds. */
+  shedder?: Shedder;
 }
 
 type KeyScope = 'secret' | 'publishable';
@@ -39,6 +42,8 @@ declare module 'fastify' {
   }
   interface FastifyContextConfig {
     auth?: KeyScope;
+    /** A scoring endpoint: shed under overload (the SDKs fail open on it). */
+    shed?: boolean;
   }
 }
 
@@ -87,6 +92,20 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     instruments().httpDuration.record(reply.elapsedTime, { route: req.routeOptions.url ?? 'unmatched', method: req.method, status: reply.statusCode });
   });
 
+  // --- Load shedding, before any work (src/shedding.ts) ---
+  const shedder = deps.shedder ?? NEVER_SHED;
+  app.addHook('onRequest', async (req, reply) => {
+    if (!req.routeOptions.config.shed || req.method === 'OPTIONS') return;
+    const done = shedder.admit();
+    if (!done) {
+      instruments().shed.add(1);
+      reply.header('retry-after', '1');
+      throw new ApiError(503, 'overloaded', 'Temporarily overloaded. Fail open on the client and do not retry.');
+    }
+    // Answered or abandoned, the raw response closes exactly once either way.
+    reply.raw.once('close', done);
+  });
+
   // --- Auth: bearer API key → tenant context. Scope per route (NFR-3.2) ---
   app.addHook('onRequest', async (req) => {
     const scope = req.routeOptions.config.auth;
@@ -132,7 +151,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         '/v1/client-tokens',
         {
           schema: { body: { $ref: 'ClientSignals#' } },
-          config: { auth: 'publishable', rateLimit: { max: limits.clientTokensPerIpPerMinute, timeWindow: 60_000, keyGenerator: (r) => r.ip } },
+          config: { auth: 'publishable', shed: true, rateLimit: { max: limits.clientTokensPerIpPerMinute, timeWindow: 60_000, keyGenerator: (r) => r.ip } },
         },
         async (req) => {
           const ja4 = req.headers['cloudfront-viewer-ja4-fingerprint'];
@@ -152,7 +171,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         '/v1/client-tokens/interaction',
         {
           schema: { body: contract.bodies.recordClientInteraction },
-          config: { auth: 'publishable', rateLimit: { max: limits.clientTokensPerIpPerMinute * 2, timeWindow: 60_000, keyGenerator: (r) => r.ip } },
+          config: { auth: 'publishable', shed: true, rateLimit: { max: limits.clientTokensPerIpPerMinute * 2, timeWindow: 60_000, keyGenerator: (r) => r.ip } },
         },
         async (req, reply) => {
           await recordInteraction(deps.kv, req.tenant, req.body.client_token);
@@ -169,7 +188,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     '/v1/signups/evaluate',
     {
       schema: { body: { $ref: 'EvaluateRequest#' } },
-      config: { auth: 'secret', rateLimit: { max: limits.evaluatePerMinute, timeWindow: 60_000, keyGenerator: perTenant } },
+      config: { auth: 'secret', shed: true, rateLimit: { max: limits.evaluatePerMinute, timeWindow: 60_000, keyGenerator: perTenant } },
     },
     async (req, reply) => {
       const key = req.headers['idempotency-key'];

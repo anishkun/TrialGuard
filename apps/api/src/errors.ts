@@ -8,6 +8,7 @@ export type ErrorCode =
   | 'not_found'
   | 'idempotency_conflict'
   | 'rate_limited'
+  | 'overloaded'
   | 'internal_error';
 
 export class ApiError extends Error {

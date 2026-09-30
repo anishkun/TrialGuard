@@ -39,7 +39,8 @@ class TrialGuardError(Exception):
 
     @property
     def retryable(self) -> bool:
-        return self.status is None or self.status == 429 or self.status >= 500
+        # Not "overloaded": the API is shedding load, and a retry would only add to it.
+        return (self.status is None or self.status == 429 or self.status >= 500) and self.code != "overloaded"
 
     def __repr__(self) -> str:
         return f"TrialGuardError(status={self.status!r}, code={self.code!r}, message={self.message!r})"

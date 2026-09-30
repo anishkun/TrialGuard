@@ -25,7 +25,7 @@ export interface Harness {
  * reference lists, fake DNS. A controllable clock drives token expiry and trial ends.
  */
 export async function createHarness(
-  opts: { plan?: Plan; realClock?: boolean } & Pick<AppDeps, 'rateLimits' | 'rateLimitRedis'> = {},
+  opts: { plan?: Plan; realClock?: boolean } & Pick<AppDeps, 'rateLimits' | 'rateLimitRedis' | 'shedder'> = {},
 ): Promise<Harness> {
   const clock = { now: Date.parse('2026-09-23T10:00:00Z') };
   const now = opts.realClock ? () => Date.now() : () => clock.now;
@@ -58,6 +58,7 @@ export async function createHarness(
     now: () => new Date(now()),
     rateLimits: opts.rateLimits,
     rateLimitRedis: opts.rateLimitRedis,
+    shedder: opts.shedder,
   });
   await app.ready();
   return { app, db, org, other, kv, clock, close: async () => (await app.close(), await close()) };
