@@ -10,6 +10,7 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "dev": "pnpm --filter @trialguard/api dev",
+    "load-test": "node scripts/load-test.mjs",
     "refresh-data": "pnpm --filter @trialguard/enrichment exec tsx src/cli/refresh.ts --dir ../../data"
   },
   "devDependencies": {

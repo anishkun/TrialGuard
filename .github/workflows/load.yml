@@ -1,0 +1,120 @@
+# Load test for NFR-1.4 (100 evaluations/s per tenant) and NFR-1.1 (p95 < 300 ms, p99 < 800 ms):
+# one API process on real Postgres and Valkey, driven by scripts/load-test.mjs.
+#
+# A GitHub runner is not the production shape (Fargate behind an ALB, networked RDS), and it is
+# noisy: six runs of the same code gave p99 from 69 ms to 1,274 ms (the median stayed ~8 ms; some
+# runs stall 5–10% of requests). So on PRs the runs are informational: they publish the numbers
+# and warn on a missed target, but never fail the PR. A run started by hand passes or fails on the
+# targets. The verdict on NFR-1.4 comes from staging:
+#   TG_API=https://api.staging… TG_SK=tg_sk_test_… node scripts/load-test.mjs
+name: load
+on:
+  workflow_dispatch:
+    inputs:
+      rate:
+        description: Evaluations per second per tenant
+        default: '100'
+      duration:
+        description: Measured seconds
+        default: '60'
+      tenants:
+        description: Number of tenants driven at once
+        default: '1'
+  pull_request:
+    paths: [scripts/load-test.mjs, .github/workflows/load.yml]
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    # On a PR: the NFR rate (one tenant at 100/s) and a headroom reading (two tenants at 100/s
+    # each through one API process, over capacity on purpose), both informational.
+    # By hand: the one run the inputs describe, which fails if it misses the targets.
+    # By hand: the one run the inputs describe.
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"rate":"{0}","tenants":"{1}","required":true}}]', inputs.rate, inputs.tenants) || '[{"rate":"100","tenants":"1","required":false},{"rate":"100","tenants":"2","required":false}]') }}
+    name: load${{ !matrix.run.required && ', informational' || '' }} (${{ matrix.run.tenants }} × ${{ matrix.run.rate }}/s)
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: trialguard
+          POSTGRES_PASSWORD: dev
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "valkey-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      OWNER_URL: postgres://postgres:dev@localhost:5432/trialguard
+      RATE: ${{ matrix.run.rate }}
+      DURATION: ${{ inputs.duration || '60' }}
+      TENANTS: ${{ matrix.run.tenants }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # A list that fails to download (the Tor list is sometimes unreachable from runners) only
+      # means its rules can't fire; the load on the API is the same.
+      - name: Reference data (disposable, Tor, VPN and datacenter lists)
+        run: pnpm refresh-data || echo "::warning::Some reference lists failed to download"
+      - name: Schema, login roles and test organisations
+        run: |
+          DATABASE_OWNER_URL=$OWNER_URL TG_API_DB_PASSWORD=dev TG_WORKER_DB_PASSWORD=dev TG_DASHBOARD_DB_PASSWORD=dev \
+            pnpm --filter @trialguard/db migrate
+          echo "TG_MASTER_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")" >> "$GITHUB_ENV"
+      - name: Test keys
+        run: |
+          keys=()
+          for n in $(seq 1 "$TENANTS"); do
+            key=$(DATABASE_OWNER_URL=$OWNER_URL pnpm --silent --filter @trialguard/api bootstrap "Load $n" growth 2>/dev/null \
+              | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).test.secretKey))")
+            echo "::add-mask::$key"
+            keys+=("$key")
+          done
+          echo "TG_SK=$(IFS=,; echo "${keys[*]}")" >> "$GITHUB_ENV"
+      - name: Start the API
+        working-directory: apps/api
+        run: |
+          DATABASE_URL=postgres://tg_api:dev@localhost:5432/trialguard VALKEY_URL=redis://localhost:6379 \
+            TG_DATA_DIR=../../data LOG_LEVEL=warn NODE_ENV=production \
+            nohup node --import tsx src/server.ts > "$RUNNER_TEMP/api.log" 2>&1 &
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:8080/ && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/api.log"; exit 1
+      - name: Load test
+        env:
+          REQUIRED: ${{ matrix.run.required }}
+        run: |
+          set +e
+          JSON=1 TG_API=http://127.0.0.1:8080 node scripts/load-test.mjs > "$RUNNER_TEMP/load.json"
+          code=$?
+          cat "$RUNNER_TEMP/load.json"
+          if [ "$code" -ne 0 ] && [ "$REQUIRED" = "true" ]; then exit "$code"; fi
+          if [ "$code" -ne 0 ]; then echo "::warning::Missed a target (informational on PRs; runner numbers are noisy). The numbers are in the summary."; fi
+      - name: Summary
+        if: always()
+        env:
+          REQUIRED: ${{ matrix.run.required }}
+        run: |
+          [ -s "$RUNNER_TEMP/load.json" ] || { echo "No load-test result (an earlier step failed)." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          node -e "
+            const r = JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/load.json', 'utf8'));
+            const rows = r.tenants.map((t) => '| ' + [t.tenant, t.requests, t.ok, t.latency_ms.p50, t.latency_ms.p95, t.latency_ms.p99, t.latency_ms.max, JSON.stringify(t.statuses)].join(' | ') + ' |');
+            const checks = r.checks.map((c) => (c.pass ? '- ✅ ' : '- ❌ ') + c.name);
+            console.log(['### ' + (process.env.REQUIRED === 'true' ? 'Load test' : 'Load test (informational)') + ': ' + r.tenants.length + ' × ' + r.rate_per_tenant + '/s for ' + r.duration_s + ' s', '', '| Tenant | Requests | 200 | p50 ms | p95 ms | p99 ms | max ms | Statuses |', '|---|---|---|---|---|---|---|---|', ...rows, '', ...checks].join('\n'));
+          " >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-${{ matrix.run.tenants }}x${{ matrix.run.rate }}
+          path: |
+            ${{ runner.temp }}/load.json
+            ${{ runner.temp }}/api.log
