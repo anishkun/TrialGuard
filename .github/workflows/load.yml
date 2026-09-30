@@ -30,14 +30,14 @@ jobs:
   load:
     runs-on: ubuntu-latest
     # On a PR: the NFR itself (one tenant at 100/s, must pass), and two tenants at 100/s each
-    # through one API process, as a headroom reading that is reported but does not fail the run.
+    # through one API process, as a headroom reading: it is over capacity on purpose, so it is
+    # reported in the summary and never fails (nor shows a failed step).
     # By hand: the one run the inputs describe.
     strategy:
       fail-fast: false
       matrix:
         run: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('[{{"rate":"{0}","tenants":"{1}","required":true}}]', inputs.rate, inputs.tenants) || '[{"rate":"100","tenants":"1","required":true},{"rate":"100","tenants":"2","required":false}]') }}
-    continue-on-error: ${{ !matrix.run.required }}
-    name: load (${{ matrix.run.tenants }} × ${{ matrix.run.rate }}/s)
+    name: ${{ matrix.run.required && 'load' || 'load headroom, informational' }} (${{ matrix.run.tenants }} × ${{ matrix.run.rate }}/s)
     services:
       postgres:
         image: postgres:16-alpine
@@ -93,16 +93,26 @@ jobs:
           for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:8080/ && exit 0; sleep 1; done
           cat "$RUNNER_TEMP/api.log"; exit 1
       - name: Load test
-        run: JSON=1 TG_API=http://127.0.0.1:8080 node scripts/load-test.mjs | tee "$RUNNER_TEMP/load.json"
+        env:
+          REQUIRED: ${{ matrix.run.required }}
+        run: |
+          set +e
+          JSON=1 TG_API=http://127.0.0.1:8080 node scripts/load-test.mjs > "$RUNNER_TEMP/load.json"
+          code=$?
+          cat "$RUNNER_TEMP/load.json"
+          if [ "$code" -ne 0 ] && [ "$REQUIRED" = "true" ]; then exit "$code"; fi
+          if [ "$code" -ne 0 ]; then echo "::notice::Over capacity, as this headroom run is meant to be. The numbers are in the summary."; fi
       - name: Summary
         if: always()
+        env:
+          REQUIRED: ${{ matrix.run.required }}
         run: |
           [ -s "$RUNNER_TEMP/load.json" ] || { echo "No load-test result (an earlier step failed)." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
           node -e "
             const r = JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/load.json', 'utf8'));
             const rows = r.tenants.map((t) => '| ' + [t.tenant, t.requests, t.ok, t.latency_ms.p50, t.latency_ms.p95, t.latency_ms.p99, t.latency_ms.max, JSON.stringify(t.statuses)].join(' | ') + ' |');
             const checks = r.checks.map((c) => (c.pass ? '- ✅ ' : '- ❌ ') + c.name);
-            console.log(['### Load test: ' + r.rate_per_tenant + '/s per tenant for ' + r.duration_s + ' s', '', '| Tenant | Requests | 200 | p50 ms | p95 ms | p99 ms | max ms | Statuses |', '|---|---|---|---|---|---|---|---|', ...rows, '', ...checks].join('\n'));
+            console.log(['### ' + (process.env.REQUIRED === 'true' ? 'Load test' : 'Headroom (informational, over capacity on purpose)') + ': ' + r.tenants.length + ' × ' + r.rate_per_tenant + '/s for ' + r.duration_s + ' s', '', '| Tenant | Requests | 200 | p50 ms | p95 ms | p99 ms | max ms | Statuses |', '|---|---|---|---|---|---|---|---|', ...rows, '', ...checks].join('\n'));
           " >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@v4
