@@ -3,7 +3,7 @@
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
     "typecheck": { "dependsOn": ["^build", "^typecheck"] },
-    "test": { "dependsOn": ["^build"], "env": ["VALKEY_URL", "TG_SCREENSHOTS"] },
+    "test": { "dependsOn": ["^build"], "env": ["VALKEY_URL", "TG_SCREENSHOTS", "TG_E2E_REQUIRE"] },
     "lint": {}
   }
 }

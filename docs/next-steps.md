@@ -4,7 +4,7 @@ Status of the build and what to pick up next. Updated 28 September 2026, after t
 
 ## Built and verified
 
-306 tests pass locally (288 JavaScript, 18 Python). 15 of them run in a real browser, and 4 need a real Valkey (they run in CI).
+310 tests pass locally (292 JavaScript, 18 Python). 19 of them run in a real browser (the SDK suite in both Chrome and WebKit), and 4 need a real Valkey (they run in CI).
 
 | Area | Where | How it is verified |
 |---|---|---|
@@ -53,7 +53,18 @@ Verified on 25 September, and no longer open:
    - that the alarms arrive.
 2. **Deploy workflow.** `.github/workflows/deploy.yml` has never run. It needs an OIDC deploy role and the GitHub environments `staging` and `production` with the variables listed in its header. Production refuses to deploy a commit that staging has not run.
 3. **Stripe for real.** Tested against an in-memory Stripe and Stripe's own signature code. Set up test mode as in infra/README.md "Billing" and run a checkout, an upgrade, a cancellation and a day of metered usage in staging.
-4. **Safari and WebKit.** The 7-day storage case is simulated in Chrome. It needs a Playwright WebKit download or a Mac.
+4. **Safari on iOS, and the real 7-day timer.** Tracked in issue #5.
+   - **WebKit** (Safari's engine) runs the browser SDK suite in CI next to Chrome. The storage wipe is simulated.
+   - **macOS Safari** was checked by hand on 28 September (issue #5):
+     - first and second visit;
+     - the storage wipe that keeps the HttpOnly cookie (`DEVICE_ID_CONFLICT`, same device id);
+     - a full wipe;
+     - a relaunch;
+     - private windows, with fingerprint linkage holding while fingerprinting protection is on for Private Browsing.
+   - **Still open:**
+     - iPhone and iPad Safari;
+     - the `Secure` cookie on `http://localhost`;
+     - the real 7-day wipe, which needs staging.
 
 ## Still to build
 
