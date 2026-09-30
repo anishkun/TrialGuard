@@ -505,7 +505,7 @@ The whole stack has also run once against real Postgres and Valkey, and each Doc
 - The planned 0.5 vCPU tasks therefore need a staging measurement before sizing.
 - **Load shedding** (`apps/api/src/shedding.ts`) refuses scoring requests with `503 overloaded` when too many are in flight per process (`SHED_MAX_INFLIGHT`, default 100) or the event loop lags (`SHED_EVENT_LOOP_LAG_MS`, default 100).
   - In the load test the queue formed waiting for the database pool, which leaves the event loop idle, so the in-flight cap is the signal that fired.
-  - At 200/s every request was answered: about 72% scored, 28% refused at once. Without shedding it answered at best 74%, all past the SDKs' deadline.
+  - At 200/s every request was answered: 72–94% scored, the rest refused at once (p99 0.7–1.6 s). Without shedding, runs answered 74–100%, with p99 from 1.6 s to the 5 s timeout.
   - The SDKs fail open on `overloaded` and don't retry it.
 
 **Known gaps to close before design partners** (details in [next-steps.md](next-steps.md)):
