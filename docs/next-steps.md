@@ -65,8 +65,12 @@ Verified on 25 September, and no longer open:
 6. **Grafana boards and alert rules** for the exported metrics: enrichment latency and errors per step, cache hit rate, reference staleness.
 7. **Teams and roles** in the dashboard (deferred in docs/10).
 8. **Load test against staging** (NFR-1.4). The harness is built: `pnpm load-test` against any API, and the `load` workflow on a Linux runner.
-   - **Runner results:** one API process with real Postgres and Valkey passes at 100/s for one tenant. Two runs gave p95 101 and 198 ms and p99 369 and 574 ms, with every request answered.
-   - **Past capacity (200/s through one process):** before load shedding it collapsed, answering at best 74% of requests, all late. It now sheds: every request is answered, about 72% with a score and 28% with a fast `503 overloaded`, which the SDKs fail open on.
+   - **Runner results:** one API process with real Postgres and Valkey, one tenant at 100/s. Every request was answered and the median was about 8 ms in every run.
+     - The tail varies widely on shared runners: across six runs of the same code, p99 ranged from 69 to 1,274 ms. Four runs met NFR-1.1 and two missed it, with a clean API log.
+     - So runner results are informational only. Staging gives the verdict.
+   - **Past capacity (200/s through one process):**
+     - Without load shedding, runs answered between 74% and 100% of requests, with p99 from 1.6 s to the 5 s client timeout.
+     - With shedding, every request was answered. Between 72% and 94% were scored, the rest refused with a fast `503 overloaded`, which the SDKs fail open on. p99 was 0.7–1.6 s.
    - **Still to do:**
      - measure one 0.5 vCPU Fargate task, which has half the CPU of the runner's process, and size the tasks and autoscaling from that;
      - tune `SHED_MAX_INFLIGHT` from that measurement. At the default of 100, served requests under overload wait about 0.5 s at p50 and up to 1.6 s at p99. A lower cap sheds more and keeps them faster, but may shed during normal spikes.

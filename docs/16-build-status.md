@@ -19,7 +19,7 @@ Status key:
 | Must functional requirements (27) | 26 built; FR-2.3 partial (ASN and country need the IPinfo token, and the paid VPN vendor is still to be chosen) |
 | Should functional requirements (10) | All built |
 | Could functional requirements (3) | CSV export built, per-customer weights partial, Go/Ruby/PHP SDKs not built |
-| Non-functional requirements (28) | 26 built (4 of them need a first AWS deploy to confirm); NFR-4.1 partial; NFR-1.4 (100 evaluations/s) passes on a CI runner, still to measure on staging |
+| Non-functional requirements (28) | 26 built (4 of them need a first AWS deploy to confirm); NFR-4.1 partial; NFR-1.4 (100 evaluations/s) handled on a CI runner, but the latency tail is too noisy there to judge; still to measure on staging |
 | Not in the MVP plan, but needed to launch (§11.4) | Free-tier quota, Stripe billing, telemetry and alarms, staging, WAF, promotion deploys |
 | Blocked on something outside the code | AWS account, Stripe account, IPinfo token, VPN vendor bake-off, email provider, a Mac for WebKit |
 
@@ -96,7 +96,7 @@ M = Must, S = Should, C = Could.
 | NFR-1.1 | p95 < 300 ms, p99 < 800 ms | Built, needs AWS | measured p95 10 ms locally; p95 and p99 alarms in place |
 | NFR-1.2 | Cached, time-limited lookups that degrade | Built | per-step metrics and error counts |
 | NFR-1.3 | SDK < 50 KB, non-blocking | Built | 21 KB gzipped, checked by a test |
-| NFR-1.4 | 100 evaluations per second per tenant | Partial | One API process on a GitHub runner, with real Postgres and Valkey, passes at 100/s for one tenant (two runs: p95 101 and 198 ms, p99 369 and 574 ms; every request answered). At 200/s through one process (two tenants at 100/s each) it collapses. The production plan's 0.5 vCPU tasks have half the CPU of that process, so they need measuring on staging (`pnpm load-test`, `.github/workflows/load.yml`) |
+| NFR-1.4 | 100 evaluations per second per tenant | Partial | One API process on a GitHub runner, with real Postgres and Valkey, answers every request at 100/s for one tenant with a median of about 8 ms. But p99 ranged from 69 to 1,274 ms across six runs of the same code (four met NFR-1.1, two missed), so the runner can't give the verdict. At 200/s through one process (two tenants at 100/s each) it collapses. The production plan's 0.5 vCPU tasks have half the CPU of that process, so they need measuring on staging (`pnpm load-test`, `.github/workflows/load.yml`) |
 | NFR-2.1 | 99.9% target | Built, needs AWS | multi-AZ switch, health checks, alarms |
 | NFR-2.2 | SDK timeout and fail-open | Built | |
 | NFR-2.3 | Daily backups with point-in-time recovery | Built, needs AWS | RDS 14-day recovery window |
@@ -154,7 +154,7 @@ In the order they unblock design partners:
 1. **Deploy.** A first `tofu apply` of staging, then production, and a first run of the deploy workflow. Needs an AWS account and an OIDC deploy role.
 2. **Turn on the rest of the network signals.** Set the IPinfo Lite token. Then run the §9.1 VPN vendor bake-off and plug in the winner.
 3. **Billing for real.** A Stripe test-mode run in staging: checkout, upgrade, cancellation, a day of metered usage.
-4. **Load test against staging** (NFR-1.4). The harness exists and passes on a CI runner. Size the Fargate tasks from a staging run, and tune the load-shedding cap from it.
+4. **Load test against staging** (NFR-1.4). The harness exists. Runner results are informational, because the latency tail varies too much there. Size the Fargate tasks from a staging run, and tune the load-shedding cap from it.
 5. **Publish the SDKs** to npm and PyPI, and the browser bundle to the CDN (the deploy workflow does the CDN).
 6. **Self-serve downgrades** and switching new sign-ups to the Free plan once billing is live.
 7. **Email verification** on dashboard sign-up, after choosing an email provider.

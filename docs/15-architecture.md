@@ -498,7 +498,9 @@ The whole stack has also run once against real Postgres and Valkey, and each Doc
 **Measured:** 200 sequential evaluations against the real server with the live reference data (76k disposable domains, 35k datacenter ranges): p50 6.9 ms, p95 10.3 ms. That is with PGlite in-process, so a networked Postgres adds its round-trips; the budget is 300 ms.
 
 **Load (29 September 2026, `scripts/load-test.mjs` on a GitHub runner, real Postgres and Valkey):**
-- One API process passes NFR-1.4 and NFR-1.1 at 100/s for one tenant: p95 101–198 ms, p99 369–574 ms, no errors.
+- One API process answers every request at 100/s for one tenant, with a median of about 8 ms.
+  - The tail is too noisy on shared runners to judge NFR-1.1: p99 ranged from 69 to 1,274 ms across six runs of the same code, with four passing.
+  - Staging gives the verdict.
 - It collapses at 200/s. Most of the CPU goes to the database client: postgres.js writes and Drizzle's query building (profiled on Windows). CPU per request, not I/O, sets the ceiling.
 - The planned 0.5 vCPU tasks therefore need a staging measurement before sizing.
 - **Load shedding** (`apps/api/src/shedding.ts`) refuses scoring requests with `503 overloaded` when too many are in flight per process (`SHED_MAX_INFLIGHT`, default 100) or the event loop lags (`SHED_EVENT_LOOP_LAG_MS`, default 100).
