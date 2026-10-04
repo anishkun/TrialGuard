@@ -60,9 +60,9 @@ jobs:
       DURATION: ${{ inputs.duration || '60' }}
       TENANTS: ${{ matrix.run.tenants }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -117,7 +117,7 @@ jobs:
             console.log(['### ' + (process.env.REQUIRED === 'true' ? 'Load test' : 'Load test (informational)') + ': ' + r.tenants.length + ' × ' + r.rate_per_tenant + '/s for ' + r.duration_s + ' s', '', '| Tenant | Requests | 200 | p50 ms | p95 ms | p99 ms | max ms | Statuses |', '|---|---|---|---|---|---|---|---|', ...rows, '', ...checks].join('\n'));
           " >> "$GITHUB_STEP_SUMMARY"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: load-test-${{ matrix.run.tenants }}x${{ matrix.run.rate }}
           path: |
